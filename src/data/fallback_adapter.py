@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 import yaml
 
@@ -21,7 +22,7 @@ from src.utils.config_manager import DEFAULT_SYMBOLS
 
 logger = logging.getLogger(__name__)
 
-FetchFn = Callable[[str, str], list[NormalizedFundingData]]
+FetchFn = Callable[[str, str], Awaitable[list[NormalizedFundingData]]]
 
 
 @dataclass
@@ -73,6 +74,10 @@ class FallbackAdapter:
         else:
             self._fetchers = self._default_fetchers()
 
+        self._fetchers_by_kind = {fetcher.source_kind: fetcher for fetcher in self._fetchers}
+        if len(self._fetchers_by_kind) != len(self._fetchers):
+            raise ValueError("Duplicate fetcher kinds are not allowed")
+
     @staticmethod
     def _build_fetchers_from_funcs(
         rest_fetcher: FetchFn | None,
@@ -97,6 +102,13 @@ class FallbackAdapter:
         configs = [ExchangeConfig.model_validate(item) for item in items]
         symbols = raw.get("symbols") or DEFAULT_SYMBOLS
         return cls(configs, symbols=symbols)
+
+    def _iter_priority_fetchers(self, config: ExchangeConfig) -> list[BaseFetcher]:
+        return [
+            self._fetchers_by_kind[kind]
+            for kind in (DataSourceKind(name) for name in config.priority)
+            if kind in self._fetchers_by_kind
+        ]
 
     @property
     def symbols(self) -> list[str]:
@@ -139,7 +151,7 @@ class FallbackAdapter:
         remaining = list(symbols)
         results: list[NormalizedFundingData] = []
 
-        for fetcher in self._fetchers:
+        for fetcher in self._iter_priority_fetchers(config):
             if not remaining:
                 break
             try:
