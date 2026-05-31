@@ -1,0 +1,186 @@
+"""Fallback adapter: manages multiple fetchers with fallback chain."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+import yaml
+
+from src.data.exceptions import DataSourceError
+from src.data.fetchers import (
+    BaseFetcher,
+    CustomFetcher,
+    DefaultRESTFetcher,
+    DefaultWSFetcher,
+)
+from src.data.models import DataSourceKind, ExchangeConfig, NormalizedFundingData
+from src.utils.config_manager import DEFAULT_SYMBOLS
+
+logger = logging.getLogger(__name__)
+
+FetchFn = Callable[[str, str], list[NormalizedFundingData]]
+
+
+@dataclass
+class SourceStatus:
+    """Per-exchange source health for UI indicators."""
+
+    exchange_id: str
+    active_source: DataSourceKind | None = None
+    indicator: str = "🔴"
+    last_error: str | None = None
+    history: dict[str, str] = field(default_factory=dict)
+
+    def update(self, source: DataSourceKind | None, error: str | None = None) -> None:
+        if source is not None:
+            self.active_source = source
+            self.indicator = "🟢" if source == DataSourceKind.REST else "🟡"
+            self.history[source.value] = "ok"
+            self.last_error = None
+        else:
+            self.indicator = "🔴"
+            self.last_error = error
+
+
+class FallbackAdapter:
+    """Coordinates fetchers with automatic fallback on failure."""
+
+    def __init__(
+        self,
+        exchanges: list[ExchangeConfig],
+        *,
+        symbols: list[str] | None = None,
+        fetchers: list[BaseFetcher] | None = None,
+        rest_fetcher: FetchFn | None = None,
+        websocket_fetcher: FetchFn | None = None,
+        web_fetcher: FetchFn | None = None,
+    ) -> None:
+        self._exchanges = {ex.id: ex for ex in exchanges}
+        self._symbols = list(symbols or DEFAULT_SYMBOLS)
+        self._status: dict[str, SourceStatus] = {
+            ex.id: SourceStatus(exchange_id=ex.id) for ex in exchanges
+        }
+
+        if fetchers is not None:
+            self._fetchers = fetchers
+        elif rest_fetcher or websocket_fetcher or web_fetcher:
+            self._fetchers = self._build_fetchers_from_funcs(
+                rest_fetcher, websocket_fetcher, web_fetcher
+            )
+        else:
+            self._fetchers = self._default_fetchers()
+
+    @staticmethod
+    def _build_fetchers_from_funcs(
+        rest_fetcher: FetchFn | None,
+        websocket_fetcher: FetchFn | None,
+        web_fetcher: FetchFn | None,
+    ) -> list[BaseFetcher]:
+        """Convert old-style fetch functions to BaseFetcher instances."""
+        result = []
+        if rest_fetcher:
+            result.append(CustomFetcher(rest_fetcher, DataSourceKind.REST, is_per_symbol=True))
+        if websocket_fetcher:
+            result.append(CustomFetcher(websocket_fetcher, DataSourceKind.WEBSOCKET, is_per_symbol=True))
+        if web_fetcher:
+            result.append(CustomFetcher(web_fetcher, DataSourceKind.WEB, is_per_symbol=True))
+        return result if result else [DefaultRESTFetcher(), DefaultWSFetcher()]
+
+    @classmethod
+    def from_yaml(cls, path: str) -> FallbackAdapter:
+        with open(path, encoding="utf-8") as fh:
+            raw = yaml.safe_load(fh)
+        items = raw.get("exchanges", [])
+        configs = [ExchangeConfig.model_validate(item) for item in items]
+        symbols = raw.get("symbols") or DEFAULT_SYMBOLS
+        return cls(configs, symbols=symbols)
+
+    @property
+    def symbols(self) -> list[str]:
+        return list(self._symbols)
+
+    def set_symbols(self, symbols: list[str]) -> None:
+        cleaned = [s.strip() for s in symbols if s.strip()]
+        if not cleaned:
+            msg = "symbols must not be empty"
+            raise ValueError(msg)
+        self._symbols = cleaned
+
+    def get_status(self, exchange_id: str) -> SourceStatus:
+        return self._status[exchange_id]
+
+    def all_statuses(self) -> dict[str, SourceStatus]:
+        return dict(self._status)
+
+    @staticmethod
+    def _default_fetchers() -> list[BaseFetcher]:
+        """Default fetcher chain: REST -> WebSocket."""
+        return [
+            DefaultRESTFetcher(),
+            DefaultWSFetcher(),
+        ]
+
+    async def fetch(self, exchange_id: str, symbol: str = "BTC/USDT") -> NormalizedFundingData:
+        """Fetch single symbol using fallback chain."""
+        rows = await self.fetch_many(exchange_id, [symbol])
+        return rows[0]
+
+    async def fetch_many(self, exchange_id: str, symbols: list[str]) -> list[NormalizedFundingData]:
+        """Fetch multiple symbols using configured fetchers with fallback."""
+        config = self._exchanges.get(exchange_id)
+        if config is None or not config.enabled:
+            return []
+        status = self._status[exchange_id]
+        last_err: str | None = None
+
+        remaining = list(symbols)
+        results: list[NormalizedFundingData] = []
+
+        for fetcher in self._fetchers:
+            if not remaining:
+                break
+            try:
+                rows = await fetcher.fetch(exchange_id, remaining)
+                if rows:
+                    results.extend(rows)
+                    fetched = {r.symbol for r in rows}
+                    remaining = [s for s in remaining if s not in fetched]
+                    status.update(fetcher.source_kind)
+            except (DataSourceError, OSError, TimeoutError, asyncio.TimeoutError) as exc:
+                last_err = str(exc)
+                logger.warning(
+                    "fetcher_failed",
+                    extra={
+                        "exchange": exchange_id,
+                        "fetcher": fetcher.__class__.__name__,
+                        "error": last_err,
+                    },
+                )
+                status.history[fetcher.source_kind.value] = f"fail: {last_err}"
+                continue
+
+        if remaining:
+            status.update(None, last_err)
+            msg = f"All fetchers failed for {exchange_id}/{remaining}: {last_err}"
+            raise DataSourceError(msg)
+
+        return results
+
+    async def fetch_all_enabled(
+        self,
+        symbols: list[str] | None = None,
+    ) -> list[NormalizedFundingData]:
+        """Fetch all symbols across enabled exchanges in parallel."""
+        syms = symbols or self._symbols
+        tasks = [
+            self.fetch_many(ex_id, syms)
+            for ex_id, cfg in self._exchanges.items()
+            if cfg.enabled
+        ]
+        if not tasks:
+            return []
+        batches = await asyncio.gather(*tasks)
+        return [row for batch in batches for row in batch]
