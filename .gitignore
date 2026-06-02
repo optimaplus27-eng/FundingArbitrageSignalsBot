@@ -34,3 +34,18 @@ portable_git.zip
 # OS
 Thumbs.db
 .DS_Store
+
+# GitHub / Git credentials
+.github/CODEOWNERS
+*.pem
+*.key
+id_rsa*
+id_*
+*.p12
+*.pfx
+
+# Tokens and API keys
+*.token
+*.secret
+credentials.json
+secrets.json
