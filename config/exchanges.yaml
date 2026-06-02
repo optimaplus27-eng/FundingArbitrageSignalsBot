@@ -1,0 +1,62 @@
+trade_amount_per_leg: 10000.0
+liquidity_threshold: 0.1
+symbols:
+- BTC/USDT
+- ETH/USDT
+- SOL/USDT
+- LAB/USDT
+exchanges:
+- id: binance
+  name: Binance
+  enabled: true
+  priority:
+  - rest
+  - websocket
+  - web
+  default_commission: 0.0004
+  commission: 0.0004
+  ws_dynamic: true
+  ws_concurrency: 10
+  ws_max_concurrency: 20
+  ws_timeout: 5.0
+  ws_retries: 2
+  ws_backoff_base: 0.5
+  ws_scale_up_threshold: 0.05
+  ws_scale_down_idle: 5.0
+  symbol_format: /USDT
+- id: bybit
+  name: Bybit
+  enabled: true
+  priority:
+  - rest
+  - websocket
+  - web
+  default_commission: 0.0006
+  commission: 0.0006
+  ws_dynamic: true
+  ws_concurrency: 10
+  ws_max_concurrency: 20
+  ws_timeout: 5.0
+  ws_retries: 2
+  ws_backoff_base: 0.5
+  ws_scale_up_threshold: 0.05
+  ws_scale_down_idle: 5.0
+  symbol_format: USDT
+- id: okx
+  name: OKX
+  enabled: true
+  priority:
+  - rest
+  - websocket
+  - web
+  default_commission: 0.0005
+  commission: 0.0005
+  ws_dynamic: true
+  ws_concurrency: 10
+  ws_max_concurrency: 20
+  ws_timeout: 5.0
+  ws_retries: 2
+  ws_backoff_base: 0.5
+  ws_scale_up_threshold: 0.05
+  ws_scale_down_idle: 5.0
+  symbol_format: -USDT

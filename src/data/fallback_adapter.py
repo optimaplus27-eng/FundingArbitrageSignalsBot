@@ -12,6 +12,7 @@ import yaml
 
 from src.data.exceptions import DataSourceError
 from src.data.fetchers import (
+    APIRESTFetcher,
     BaseFetcher,
     CustomFetcher,
     DefaultRESTFetcher,
@@ -104,11 +105,39 @@ class FallbackAdapter:
         return cls(configs, symbols=symbols)
 
     def _iter_priority_fetchers(self, config: ExchangeConfig) -> list[BaseFetcher]:
-        return [
-            self._fetchers_by_kind[kind]
-            for kind in (DataSourceKind(name) for name in config.priority)
-            if kind in self._fetchers_by_kind
-        ]
+        result: list[BaseFetcher] = []
+        for kind in (DataSourceKind(name) for name in config.priority):
+            if kind not in self._fetchers_by_kind:
+                continue
+            
+            # For REST fetcher, choose between public and private based on credentials
+            if kind == DataSourceKind.REST:
+                if config.api_key and config.api_secret:
+                    # Use authenticated fetcher for private API
+                    result.append(APIRESTFetcher(config))
+                else:
+                    # Use public fetcher (no authentication) with market type
+                    market_type = getattr(config, 'market_type', 'futures')
+                    result.append(DefaultRESTFetcher(market_type=market_type))
+                continue
+
+            # For WebSocket fetcher, create per-exchange configured instance
+            if kind == DataSourceKind.WEBSOCKET and isinstance(self._fetchers_by_kind[kind], DefaultWSFetcher):
+                prototype = self._fetchers_by_kind[kind]
+                ws = DefaultWSFetcher(
+                    concurrency=getattr(config, "ws_concurrency", 10),
+                    timeout=getattr(config, "ws_timeout", 5.0),
+                    retries=getattr(config, "ws_retries", 2),
+                    backoff_base=getattr(config, "ws_backoff_base", 0.5),
+                    dynamic=getattr(config, "ws_dynamic", True),
+                    max_concurrency=getattr(config, "ws_max_concurrency", None),
+                    scale_up_threshold=getattr(config, "ws_scale_up_threshold", 0.05),
+                    scale_down_idle=getattr(config, "ws_scale_down_idle", 5.0),
+                )
+                result.append(ws)
+            else:
+                result.append(self._fetchers_by_kind[kind])
+        return result
 
     @property
     def symbols(self) -> list[str]:
@@ -120,6 +149,33 @@ class FallbackAdapter:
             msg = "symbols must not be empty"
             raise ValueError(msg)
         self._symbols = cleaned
+
+    def normalize_symbol_for_exchange(self, exchange_id: str, symbol: str) -> str:
+        """Нормализовать символ в формат конкретной биржи.
+        
+        Входной символ ожидается в стандартном формате BTC/USDT.
+        Возвращает символ в формате, используемом биржей.
+        """
+        config = self._exchanges.get(exchange_id)
+        if not config:
+            return symbol
+        
+        # Обратная нормализация: из BTC/USDT в формат биржи
+        if "/" not in symbol:
+            return symbol
+        
+        base = symbol.split("/")[0]
+        
+        if config.symbol_format == "/USDT":
+            return f"{base}/USDT"
+        elif config.symbol_format == "-USDT":
+            return f"{base}-USDT"
+        elif config.symbol_format == "USDT":
+            return f"{base}USDT"
+        elif config.symbol_format == ".USDT.P":
+            return f"{base}-USDT.P"
+        
+        return symbol
 
     def get_status(self, exchange_id: str) -> SourceStatus:
         return self._status[exchange_id]

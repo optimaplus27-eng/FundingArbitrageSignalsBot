@@ -1,0 +1,11 @@
+telegram:
+  enabled: true
+  max_signals_per_message: 5
+
+email:
+  enabled: false
+  subject_prefix: "[Funding Arbitrage]"
+
+csv:
+  enabled: true
+  output_dir: data/signals

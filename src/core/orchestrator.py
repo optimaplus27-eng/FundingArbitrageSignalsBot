@@ -139,6 +139,8 @@ class Orchestrator:
                 "open_interest": row.open_interest,
                 "volume_24h": row.volume_24h,
                 "commission": commission_map.get(row.exchange_id, 0.0),
+                "funding_interval_minutes": getattr(row, "funding_interval_minutes", 480),
+                "next_funding_time": getattr(row, "next_funding_time", None),
             }
             for row in rows
         ]
