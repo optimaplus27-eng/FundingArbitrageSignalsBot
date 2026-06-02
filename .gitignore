@@ -1,51 +1,125 @@
-# Secrets
-.env
+# ===========================================
+# Git Workflow: add -> commit -> push
+# See .git_workflow.md for details
+# ===========================================
 
-# Python
+# ===========================================
+# 1. Secrets & Passwords (NEVER commit)
+# ===========================================
+.env
+.env.local
+.env.*.local
+
+# Credentials and passwords
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_*
+credentials.json
+secrets.json
+*.token
+*.secret
+*.password
+passwords.txt
+secrets.env
+api_keys.json
+
+# OAuth and authentication
+client_secret_*.json
+service_account*.json
+
+# ===========================================
+# 2. Node.js / Node_modules
+# ===========================================
+node_modules/
+npm-debug.log
+yarn-error.log
+.pnpm-debug.log*
+
+# ===========================================
+# 3. Python
+# ===========================================
 __pycache__/
 *.py[cod]
+*$py.class
 *.egg-info/
+.eggs/
 .venv/
 venv/
+ENV/
+env/
 dist/
 build/
 
-# Test / cache
+# ===========================================
+# 4. Test & Cache
+# ===========================================
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-htmlcov/
 .coverage
+htmlcov/
+.tox/
+.nox/
 
-# Logs & data output
-logs/*.log
+# ===========================================
+# 5. Logs & Temporary Files
+# ===========================================
+logs/
+*.log
+tmp/
+temp/
+*.tmp
+*.temp
+.cache/
+.sentrycli*
+
+# Data output (exclude from version control)
 data/signals/*.csv
 main_output*.txt
 
-# Portable Git helper files
-portable_git/
-portable_git.zip
-
-# IDE
+# ===========================================
+# 6. IDE & Editors
+# ===========================================
 .idea/
 .vscode/
 *.swp
+*.swo
+*~
+.project
+.pydevproject
+.settings/
+*.sublime-project
+*.sublime-workspace
 
-# OS
+# ===========================================
+# 7. OS Files
+# ===========================================
 Thumbs.db
 .DS_Store
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Desktop.ini
 
-# GitHub / Git credentials
+# ===========================================
+# 8. Git / GitHub
+# ===========================================
 .github/CODEOWNERS
-*.pem
-*.key
-id_rsa*
-id_*
-*.p12
-*.pfx
+.git/config.local
+.portable_git/
+portable_git.zip
 
-# Tokens and API keys
-*.token
-*.secret
-credentials.json
-secrets.json
+# ===========================================
+# 9. Build & Artifacts
+# ===========================================
+*.log
+*.bak
+*.old
+*.backup
+*.dump
+*.db
+*.sqlite
+*.sqlite3
