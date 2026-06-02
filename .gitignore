@@ -20,6 +20,7 @@ htmlcov/
 # Logs & data output
 logs/*.log
 data/signals/*.csv
+main_output*.txt
 
 # Portable Git helper files
 portable_git/
