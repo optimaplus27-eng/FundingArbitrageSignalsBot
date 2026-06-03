@@ -1,0 +1,2 @@
+# FundingArbitrageSignalsBot
+FundingArbitrageSignalsBot
