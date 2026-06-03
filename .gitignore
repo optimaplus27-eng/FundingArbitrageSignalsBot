@@ -79,6 +79,7 @@ temp/
 # Data output (exclude from version control)
 data/signals/*.csv
 main_output*.txt
+startup_error*.txt
 
 # ===========================================
 # 6. IDE & Editors

@@ -166,6 +166,7 @@ class SettingsUI:
             
             # API Mode selector
             has_credentials = bool(getattr(ex, 'api_key', None) and getattr(ex, 'api_secret', None))
+            initial_mode = "private" if has_credentials else "public"
             with ui.row().classes("items-center gap-2 q-mb-md"):
                 ui.icon("security", color="info", size="sm")
                 api_mode = ui.select(
@@ -173,10 +174,12 @@ class SettingsUI:
                         {"label": "Public API (no authentication)", "value": "public"},
                         {"label": "Private API (with authentication)", "value": "private"},
                     ],
-                    value="private" if has_credentials else "public",
+                    value=None,  # Start with None, will be set after render
                     label="API Mode",
                     on_change=lambda e, ex=ex: self._update_api_mode(ex, e.value)
                 ).classes("w-full")
+            # Set value after creating the select element
+            api_mode.set_value(initial_mode)
             
             # API Key and Secret (shown only in private mode)
             with ui.column().classes("w-full gap-4") as self._api_credentials_panel:
@@ -224,15 +227,17 @@ class SettingsUI:
             
             # Market type selector
             ui.label("Market Type").classes("text-caption q-mt-md")
+            market_type_value = getattr(ex, 'market_type', 'futures') or 'futures'
             market_type = ui.select(
                 options=[
                     {"label": "Futures (for funding rates)", "value": "futures"},
                     {"label": "Swap", "value": "swap"},
                     {"label": "Spot", "value": "spot"},
                 ],
-                value=getattr(ex, 'market_type', 'futures'),
+                value=None,
                 on_change=lambda e, ex=ex: self._update_market_type(ex, e.value)
             ).classes("w-full")
+            market_type.set_value(market_type_value)
             
             # WebSocket settings
             ui.label("WebSocket Settings").classes("text-caption q-mt-md")
