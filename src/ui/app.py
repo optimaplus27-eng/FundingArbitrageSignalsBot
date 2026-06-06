@@ -303,12 +303,27 @@ class SettingsUI:
                 break
         self._connections_table.update()
 
+    def _on_api_mode_change(self, e) -> None:
+        """Handle API mode change - show/hide credential fields."""
+        mode = e.value
+        if mode == "public":
+            self._edit_api_key.set_value("")
+            self._edit_api_secret.set_value("")
+            self._edit_api_passphrase.set_value("")
+
     def _open_edit_dialog(self, exchange_id: str) -> None:
         """Open edit dialog for an exchange."""
-        self._current_edit_exchange_id = exchange_id
         ex = next((e for e in self.state.config.exchanges if e.id == exchange_id), None)
-        if ex:
-            self._populate_edit_dialog(ex)
+        if not ex:
+            ui.notify("Exchange not found", type="negative")
+            return
+        
+        self._current_edit_exchange_id = exchange_id
+        
+        # Populate with exchange data
+        self._populate_edit_dialog(ex)
+        
+        # Open dialog
         self._edit_dialog.open()
 
     def _open_add_dialog(self) -> None:
@@ -323,37 +338,34 @@ class SettingsUI:
             self._edit_dialog = dialog
             ui.label("Edit Exchange").classes("text-h6 q-mb-md")
 
-            with ui.tabs().classes("w-full q-mb-md") as tabs:
-                general_tab = ui.tab("General")
-                api_tab = ui.tab("API Keys")
-                ws_tab = ui.tab("WebSocket")
-                symbol_tab = ui.tab("Symbol & Commission")
-
-            with ui.tab_panels(tabs, value=general_tab).classes("w-full"):
+            # Tabs
+            with ui.tabs() as tabs:
+                general_tab = ui.tab("GENERAL")
+                api_tab = ui.tab("API KEYS")
+                ws_tab = ui.tab("WEBSOCKET")
+                symbol_tab = ui.tab("SYMBOL & COMMISSION")
+            
+            with ui.tab_panels(tabs, value=general_tab).classes("w-full q-mt-md"):
                 with ui.tab_panel(general_tab):
-                    # General settings
-                    self._edit_enabled = ui.checkbox("Enabled", value=True)
+                    self._edit_enabled = ui.checkbox("Enabled").classes("q-mb-md")
+                    
                     ui.separator()
                     ui.label("Priority").classes("text-subtitle2 q-mt-md")
-                    self._edit_priority_1 = ui.select(["rest", "websocket", "web"], label="1st").classes("w-full")
-                    self._edit_priority_2 = ui.select(["rest", "websocket", "web"], label="2nd").classes("w-full")
-                    self._edit_priority_3 = ui.select(["rest", "websocket", "web"], label="3rd").classes("w-full")
+                    self._edit_priority_1 = ui.select(["rest", "websocket", "web"], label="1st").classes("w-full q-mb-sm")
+                    self._edit_priority_2 = ui.select(["rest", "websocket", "web"], label="2nd").classes("w-full q-mb-sm")
+                    self._edit_priority_3 = ui.select(["rest", "websocket", "web"], label="3rd").classes("w-full q-mb-md")
+                    
                     ui.separator()
                     ui.label("Market Type").classes("text-subtitle2 q-mt-md")
                     self._edit_market_type = ui.select(
-                        options=[
-                            {"label": "Futures", "value": "futures"},
-                            {"label": "Spot", "value": "spot"},
-                            {"label": "Swap", "value": "swap"},
-                        ],
+                        options=["futures", "spot", "swap"],
                         label="Market Type"
                     ).classes("w-full")
 
                 with ui.tab_panel(api_tab):
                     # API settings
                     self._edit_api_mode = ui.select(
-                        options=[{"label": "Public API (no auth)", "value": "public"},
-                                 {"label": "Private API (with auth)", "value": "private"}],
+                        options=["public", "private"],
                         label="API Mode"
                     ).classes("w-full q-mb-md")
                     self._edit_api_key = ui.input(label="API Key", password=True, password_toggle_button=True).classes("w-full q-mb-md")
@@ -373,14 +385,10 @@ class SettingsUI:
                     # Symbol format and commission settings
                     ui.label("Symbol Normalization").classes("text-subtitle2 q-mb-md")
                     self._edit_symbol_format = ui.select(
-                        options=[
-                            {"label": "/USDT (BTC/USDT)", "value": "/USDT"},
-                            {"label": "-USDT (BTC-USDT)", "value": "-USDT"},
-                            {"label": "USDT (BTCUSDT)", "value": "USDT"},
-                            {"label": ".USDT.P (BTC-USDT.P)", "value": ".USDT.P"},
-                        ],
+                        options=["/USDT", "-USDT", "USDT", ".USDT.P"],
                         label="Symbol Format Mask"
                     ).classes("w-full q-mb-md")
+                    
                     ui.label("Trading Commission").classes("text-subtitle2 q-mt-md")
                     self._edit_default_commission = ui.number(
                         label="Default Commission (e.g., 0.0002 for 0.02%)",
