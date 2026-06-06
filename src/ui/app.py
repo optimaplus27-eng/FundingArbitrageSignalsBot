@@ -385,9 +385,16 @@ class SettingsUI:
                     # Symbol format and commission settings
                     ui.label("Symbol Normalization").classes("text-subtitle2 q-mb-md")
                     self._edit_symbol_format = ui.select(
-                        options=["/USDT", "-USDT", "USDT", ".USDT.P"],
-                        label="Symbol Format Mask"
+                        options=[
+                            {"label": "/USDT (BTC/USDT)", "value": "/USDT"},
+                            {"label": "-USDT (BTC-USDT)", "value": "-USDT"},
+                            {"label": "USDT (BTCUSDT)", "value": "USDT"},
+                            {"label": ".USDT.P (BTC-USDT.P)", "value": ".USDT.P"},
+                        ],
+                        label="Symbol Format Mask",
+                        on_change=lambda e: setattr(self, '_last_symbol_format', e.value if e and hasattr(e, 'value') else e)
                     ).classes("w-full q-mb-md")
+                    setattr(self, '_last_symbol_format', '/USDT')
                     
                     ui.label("Trading Commission").classes("text-subtitle2 q-mt-md")
                     self._edit_default_commission = ui.number(
