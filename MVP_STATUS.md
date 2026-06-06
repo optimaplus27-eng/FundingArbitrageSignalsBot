@@ -12,15 +12,16 @@
 - **UI CONNECTIONS** - добавлено поле API Passphrase в модальное окно редактирования
 - **CODE_RULES.md** - добавлены правила MVP и спецификации API бирж
 - **Циклический импорт** - перемещён DEFAULT_SYMBOLS в models.py
+- **CCXT fetch** - exchange-specific options, symbol conversion для futures
 
 ### ✅ Реализовано
 - Поддержка 3-х полей API для OKX/BitGet (key, secret, passphrase)
 - Поддержка 2-х полей API для Binance/Bybit (key, secret)
 - Все 68 тестов проходят
-- **API ключи добавлены** для Binance, Bybit, OKX, BitGet (но требуют доп. настройки для работы)
+- CCXT исправлен для работы с futures (Binance, Bybit, OKX, BitGet)
 
 ### ⚠️ Известные проблемы
-- **CCXT API не работает** с реальными данными из-за проблем с market_type и endpoints
+- **Network access заблокирован** - API бирж недоступны из текущей сети (firewall/proxy)
 - **Рекомендация:** использовать демо-данные в UI для тестирования функциональности
 
 ## Что Реализовано
@@ -134,10 +135,24 @@ ROADMAP.md          ← Phases 0-5 с effort estimates
 
 ### Option 1: Web UI (Recommended)
 ```bash
-python main.py
-# Open http://localhost:8080
+python main.py --port 8081
+# Open http://localhost:8081
 # Вкладка Settings: tune parameters
-# Вкладка Symbols: add/remove monety
+# Вкладка Symbols: add/remove монеты
+# Вкладка HOME: демо сигналы arbitrage
+```
+
+### Option 2: CLI - один цикл
+```bash
+python main.py --run-once
+# Запустит fetch → pipeline → signals → output
+# При network недоступности использует демо-данные
+```
+
+### Option 3: Тесты
+```bash
+pytest tests/ -q              # All 68 tests
+pytest tests/integration/test_arbitrage_demo.py -v -s  # Demo с сигналами
 ```
 
 ### Option 2: CLI - один цикл

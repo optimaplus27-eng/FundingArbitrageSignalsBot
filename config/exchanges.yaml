@@ -4,7 +4,8 @@ symbols:
 - BTC/USDT
 - ETH/USDT
 - SOL/USDT
-- LAB/USDT
+- XRP/USDT
+- DOGE/USDT
 exchanges:
 - id: binance
   name: Binance
