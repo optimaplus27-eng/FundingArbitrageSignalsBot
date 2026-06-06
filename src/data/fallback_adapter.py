@@ -112,7 +112,12 @@ class FallbackAdapter:
             
             # For REST fetcher, choose between public and private based on credentials
             if kind == DataSourceKind.REST:
-                if config.api_key and config.api_secret:
+                # Check if we have a custom REST fetcher (for tests)
+                custom_fetcher = self._fetchers_by_kind.get(kind)
+                if isinstance(custom_fetcher, CustomFetcher):
+                    # Use custom fetcher for tests
+                    result.append(custom_fetcher)
+                elif config.api_key and config.api_secret:
                     # Use authenticated fetcher for private API
                     result.append(APIRESTFetcher(config))
                 else:

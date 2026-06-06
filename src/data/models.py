@@ -77,6 +77,7 @@ class ExchangeConfig(BaseModel):
     # API credentials (optional, for authenticated endpoints)
     api_key: str | None = Field(default=None, description="API key for exchange")
     api_secret: str | None = Field(default=None, description="API secret for exchange")
+    api_passphrase: str | None = Field(default=None, description="API passphrase for exchange (required for OKX, BitGet)")
     api_url: str | None = Field(default=None, description="Custom API URL (optional)")
 
     # Market type: spot or futures (futures needed for funding rates)

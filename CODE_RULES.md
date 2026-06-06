@@ -45,6 +45,52 @@
 - `commission` на биржу: float ∈ [0.0, 0.01]
 - Индикаторы: 🟢 (активен), 🟡 (фолбэк успешен), 🔴 (все источники недоступны)
 - Изменения сохраняются в `config/exchanges.yaml` с валидацией
+- **API ключи**: для Binance/Bybit — 2 поля (key, secret), для OKX/BitGet — 3 поля (key, secret, passphrase)
+
+## 🔑 API КЛЮЧИ БИРЖ
+
+| Биржа | Поля | Примечание |
+|-------|------|------------|
+| Binance | `api_key`, `api_secret` | Public/Private режим |
+| Bybit | `api_key`, `api_secret` | Public/Private режим |
+| OKX | `api_key`, `api_secret`, `api_passphrase` | **Обязателен пароль** |
+| BitGet | `api_key`, `api_secret`, `api_passphrase` | **Обязателен пароль** |
+| Остальные | `api_key`, `api_secret` | Public/Private режим |
+
+## 🚀 MVP ПРАВИЛА (FASE 0-4)
+
+### ФАЗА 0: Исправление критических проблем
+- Все 68 тестов должны проходить (`pytest tests/ -q` → 68/68 passed)
+- Убрать неподдерживаемые биржи из config (оставить только Binance, Bybit, OKX)
+- Исправить UI Connections (select элементы заполняются корректно)
+
+### ФАЗА 1: Реальные данные (Binance Only)
+- API ключи в config/exchanges.yaml (key + secret)
+- DefaultRESTFetcher работает с реальными данными Binance
+- `python main.py --run-once` → реальные сигналы (не демо)
+
+### ФАЗА 2: Multi-Exchange (Binance + Bybit + OKX)
+- API ключи всех 3 бирж в config
+- Параллельный fetch 3 бирж
+- Arbitrage сигналы между всеми парами
+
+### ФАЗА 3: Уведомления (опционально)
+- Telegram notifier (чекбокс включения/выключения)
+- Email notifier (чекбокс включения/выключения)
+- CSV экспорт в data/signals/
+
+### ФАЗА 4: Финальная валидация
+- Полный тестовый прогон (68/68 passed)
+- UI все вкладки работают
+- End-to-end цикл с реальными данными
+- Обновлённая документация
+
+## 🧪 ТЕСТЫ & QA
+
+- Все изменения должны сопровождаться тестами
+- Перед commit: `pytest tests/ -q` → 0 failed
+- Интеграционные тесты: `pytest tests/integration/ -v`
+- Не коммитить секреты (API ключи, .env)
 
 ## 🎨 СТИЛЬ & ТИПИЗАЦИЯ
 

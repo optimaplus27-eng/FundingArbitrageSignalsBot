@@ -58,12 +58,6 @@ class SettingsUI:
         self.state = state
         self.manager = manager
         self.adapter = adapter
-        self._status_labels: dict[str, ui.label] = {}
-        self._enabled_inputs: dict[str, ui.checkbox] = {}
-        self._commission_inputs: dict[str, ui.number] = {}
-        self._symbol_format_inputs: dict[str, ui.select] = {}
-        self._symbol_format_custom_inputs: dict[str, ui.input] = {}
-        self._symbol_format_preview: dict[str, ui.label] = {}
         self._trade_amount_input: ui.number | None = None
         self._symbols_container: ui.column | None = None
         self._new_symbol_input: ui.input | None = None
@@ -73,6 +67,10 @@ class SettingsUI:
         # Connections panel
         self._connections_ui: Any = None
         self._connection_priority_inputs: dict[str, list[ui.select]] = {}
+        self._connections_table: ui.table | None = None
+        self._edit_dialog: ui.dialog | None = None
+        self._add_dialog: ui.dialog | None = None
+        self._current_edit_exchange_id: str | None = None
 
     def build(self) -> None:
         ui.label("Funding Arbitrage Signals Bot").classes("text-h4")
@@ -83,7 +81,6 @@ class SettingsUI:
         with ui.tabs().classes("w-full") as tabs:
             home_tab = ui.tab("Home")
             connections_tab = ui.tab("Connections")
-            settings_tab = ui.tab("Settings")
             symbols_tab = ui.tab("Symbols")
             metrics_tab = ui.tab("Metrics")
         with ui.tab_panels(tabs, value=home_tab).classes("w-full"):
@@ -91,17 +88,24 @@ class SettingsUI:
                 self._build_home_panel()
             with ui.tab_panel(connections_tab):
                 self._build_connections_panel()
-            with ui.tab_panel(settings_tab):
-                self._build_settings_panel()
             with ui.tab_panel(symbols_tab):
                 self._build_symbols_panel()
             with ui.tab_panel(metrics_tab):
                 self._build_metrics_panel()
 
-        ui.timer(5.0, self._refresh_status_indicators)
+        ui.timer(5.0, self._refresh_connections_status)
 
         # Setup auto-refresh at minute :55 every hour
         self._setup_hourly_auto_refresh()
+
+        # Setup edit exchange event listener
+        ui.add_body_html('''
+            <script>
+                window.addEventListener("edit-exchange", function(e) {
+                    window.dispatchEvent(new CustomEvent("ui-edit-exchange", {detail: e.detail}));
+                });
+            </script>
+        ''')
 
     def _setup_hourly_auto_refresh(self) -> None:
         """Setup timer to refresh data at minute :55 every hour."""
@@ -116,176 +120,478 @@ class SettingsUI:
         self._auto_refresh_timer = ui.timer(60.0, check_and_refresh, active=True)
 
     def _build_connections_panel(self) -> None:
-        """Connections tab: Configure exchange API credentials."""
-        ui.label("🔌 Exchange Connections").classes("text-h5 q-mb-md")
-        ui.label(
-            "Configure API credentials and connection settings for each exchange. "
-            "Credentials are stored securely and used for authenticated API requests."
-        ).classes("text-caption text-grey q-mb-md")
+        """Connections tab: Configure exchange API credentials and settings."""
+        ui.label("🔌 Exchange Connections & Settings").classes("text-h5 q-mb-sm")
 
-        # Info card
-        with ui.card().classes("w-full q-pa-md q-mb-md"):
-            with ui.row().classes("items-start gap-4"):
-                ui.icon("info", color="primary", size="lg")
-                with ui.column().classes("gap-1"):
-                    ui.label("How to get API keys").classes("text-subtitle2")
-                    ui.label("• Binance: https://www.binance.com/en/my/settings/api-management").classes("text-body2")
-                    ui.label("• Bybit: https://www.bybit.com/en-US/api-key").classes("text-body2")
-                    ui.label("• OKX: https://www.okx.com/account/my-api").classes("text-body2")
-                    ui.label("• Enable 'Read' permission for market data").classes("text-body2")
+        # Compact info tooltip
+        with ui.row().classes("items-center gap-2 q-mb-sm"):
+            ui.icon("info", color="primary", size="sm")
+            ui.label("API keys: Binance/Bybit/OKX — включить 'Read' permission").classes("text-caption text-grey")
 
-        # Exchange configuration cards
-        self._exchange_cards = ui.column().classes("w-full gap-4")
-        self._exchange_inputs: dict[str, dict[str, Any]] = {}
+        # Trade amount setting
+        ui.separator()
+        self._trade_amount_input = ui.number(
+            label="Сумма сделки для одной ноги (USDT)",
+            value=self.state.trade_amount_per_leg,
+            min=1.0,
+            step=100.0,
+        ).classes("w-full max-w-xs q-mb-md")
+        self._trade_amount_input.on(
+            "update:model-value",
+            lambda e: self._on_trade_amount_changed(e.args),
+        )
+
+        # Add exchange button
+        with ui.row().classes("q-mb-sm gap-2"):
+            ui.button("➕ Add Exchange", on_click=self._open_add_dialog).props("color=primary dense")
+            ui.button("💾 Save", on_click=self._save_connections).props("color=secondary dense")
+            ui.button("✏️ Edit", on_click=self._open_edit_dialog_from_table).props("color=info dense")
+            ui.button("🗑️ Delete", on_click=self._delete_selected).props("color=negative dense")
+            ui.button("🧪 Test All", on_click=self._test_connections_all).props("color=secondary dense")
+
+        logger.info("Edit and Delete buttons created")
+
+        # Exchange connections table with selection
+        columns = [
+            {"name": "select", "label": "", "field": "select", "align": "center", "width": "40px", "sortable": False},
+            {"name": "exchange", "label": "Exchange", "field": "exchange", "align": "left", "sortable": True},
+            {"name": "api_mode", "label": "API", "field": "api_mode", "align": "center", "width": "80px"},
+            {"name": "market_type", "label": "Market", "field": "market_type", "align": "center", "width": "80px"},
+            {"name": "priority", "label": "Priority", "field": "priority", "align": "center", "sortable": True},
+            {"name": "ws_concurrency", "label": "WS", "field": "ws_concurrency", "align": "center", "width": "60px"},
+            {"name": "status", "label": "Status", "field": "status", "align": "center", "width": "60px"},
+        ]
+
+        # Create table with selection
+        with ui.card().classes("w-full"):
+            self._connections_table = ui.table(
+                columns=columns, 
+                rows=[],
+                row_key='id'
+            ).classes("w-full").props('selection=single')
+            self._connections_table.on('selection', self._on_selection_change)
         
-        self._render_exchange_cards()
+        self._render_connections_table()
         
-        # Save and Test buttons
-        with ui.row().classes("q-mt-md gap-2"):
-            ui.button("💾 Save All", on_click=self._save_connections).props("color=primary")
-            ui.button("🧪 Test All", on_click=self._test_connections_all).props("color=secondary")
+        # Create dialogs
+        self._build_edit_dialog()
+        self._build_add_dialog()
+
+    def _on_selection_change(self, e):
+        """Handle table selection change."""
+        pass  # Selection is tracked via self._connections_table.selected
+
+    def _render_connections_table(self) -> None:
+        """Render exchange connections as a compact table."""
+        rows = []
+        for ex in self.state.config.exchanges:
+            has_credentials = bool(getattr(ex, 'api_key', None) and getattr(ex, 'api_secret', None))
+            api_mode = "Private" if has_credentials else "Public"
+            market_type = getattr(ex, 'market_type', 'futures') or 'futures'
+            priority = ' → '.join(ex.priority[:3]) if ex.priority else 'rest'
+            status = self._indicator_for(ex.id)
+            
+            rows.append({
+                "id": ex.id,
+                "exchange": ex.name,
+                "api_mode": api_mode,
+                "market_type": market_type.capitalize(),
+                "priority": priority,
+                "ws_concurrency": ex.ws_concurrency,
+                "status": status,
+            })
+        
+        self._connections_table.rows = rows
+        self._connections_table.update()
+
+    def _open_edit_dialog_from_table(self) -> None:
+        """Open edit dialog for the selected exchange in table."""
+        logger.info(f"Edit clicked, selected={self._connections_table.selected}")
+        
+        selected = self._connections_table.selected
+        if not selected:
+            ui.notify("Please select an exchange to edit", type="warning")
+            return
+        
+        # selected is a list of selected rows
+        if isinstance(selected, list) and len(selected) > 0:
+            exchange_id = selected[0].get('id')
+        elif isinstance(selected, dict):
+            exchange_id = selected.get('id')
+        else:
+            ui.notify("No exchange selected", type="warning")
+            return
+        
+        logger.info(f"Found exchange_id: {exchange_id}")
+        
+        if exchange_id:
+            self._open_edit_dialog(exchange_id)
+        else:
+            ui.notify("Please select an exchange to edit", type="warning")
+    
+    def _delete_selected(self) -> None:
+        """Delete the selected exchange from table."""
+        if not hasattr(self._connections_table, 'selected') or not self._connections_table.selected:
+            ui.notify("Please select an exchange to delete", type="warning")
+            return
+        
+        selected = self._connections_table.selected
+        if isinstance(selected, list) and len(selected) > 0:
+            exchange_id = selected[0].get('id')
+        elif isinstance(selected, dict):
+            exchange_id = selected.get('id')
+        else:
+            ui.notify("No exchange selected", type="warning")
+            return
+        
+        if exchange_id:
+            def do_delete():
+                self.state.config.exchanges = [e for e in self.state.config.exchanges if e.id != exchange_id]
+                self._connections_table.selected = []
+                self._render_connections_table()
+                ui.notify(f"Exchange {exchange_id} deleted", type="positive")
+                dialog.close()
+            
+            with ui.dialog() as dialog:
+                with ui.card().classes("q-pa-md"):
+                    ui.label(f"Delete exchange '{exchange_id}'?").classes("text-h6 q-mb-md")
+                    ui.label("This will remove the exchange from the configuration.").classes("text-body2")
+                    with ui.row().classes("q-mt-md gap-2"):
+                        ui.button("Delete", on_click=do_delete).props("color=negative")
+                        ui.button("Cancel", on_click=dialog.close).props("flat")
+            
+            dialog.open()
+        else:
+            ui.notify("Please select an exchange to delete", type="warning")
+
+    def _update_row_enabled(self, row_id: str, value: bool) -> None:
+        """Update enabled status for a row."""
+        for ex in self.state.config.exchanges:
+            if ex.id == row_id:
+                ex.enabled = value
+                break
+        self._refresh_row_status(row_id)
+
+    def _update_row_api_mode(self, row_id: str, value: str) -> None:
+        """Update API mode for a row."""
+        for ex in self.state.config.exchanges:
+            if ex.id == row_id:
+                if value == "public":
+                    ex.api_key = None
+                    ex.api_secret = None
+                break
+
+    def _update_row_market_type(self, row_id: str, value: str) -> None:
+        """Update market type for a row."""
+        for ex in self.state.config.exchanges:
+            if ex.id == row_id:
+                ex.market_type = value
+                break
+
+    def _update_row_concurrency(self, row_id: str, value: float) -> None:
+        """Update WebSocket concurrency for a row."""
+        for ex in self.state.config.exchanges:
+            if ex.id == row_id:
+                ex.ws_concurrency = int(value)
+                break
+
+    def _refresh_row_status(self, row_id: str) -> None:
+        """Refresh status indicator for a row."""
+        for row in self._connections_table.rows:
+            if row["id"] == row_id:
+                row["status"] = self._indicator_for(row_id)
+                break
+        self._connections_table.update()
+
+    def _open_edit_dialog(self, exchange_id: str) -> None:
+        """Open edit dialog for an exchange."""
+        self._current_edit_exchange_id = exchange_id
+        ex = next((e for e in self.state.config.exchanges if e.id == exchange_id), None)
+        if ex:
+            self._populate_edit_dialog(ex)
+        self._edit_dialog.open()
+
+    def _open_add_dialog(self) -> None:
+        """Open add exchange dialog."""
+        self._current_edit_exchange_id = None
+        self._populate_add_dialog()
+        self._add_dialog.open()
+
+    def _build_edit_dialog(self) -> None:
+        """Build edit exchange dialog."""
+        with ui.dialog() as dialog, ui.card().classes("q-pa-md" + " " + "max-w-2xl"):
+            self._edit_dialog = dialog
+            ui.label("Edit Exchange").classes("text-h6 q-mb-md")
+
+            with ui.tabs().classes("w-full q-mb-md") as tabs:
+                general_tab = ui.tab("General")
+                api_tab = ui.tab("API Keys")
+                ws_tab = ui.tab("WebSocket")
+                symbol_tab = ui.tab("Symbol & Commission")
+
+            with ui.tab_panels(tabs, value=general_tab).classes("w-full"):
+                with ui.tab_panel(general_tab):
+                    # General settings
+                    self._edit_enabled = ui.checkbox("Enabled", value=True)
+                    ui.separator()
+                    ui.label("Priority").classes("text-subtitle2 q-mt-md")
+                    self._edit_priority_1 = ui.select(["rest", "websocket", "web"], label="1st").classes("w-full")
+                    self._edit_priority_2 = ui.select(["rest", "websocket", "web"], label="2nd").classes("w-full")
+                    self._edit_priority_3 = ui.select(["rest", "websocket", "web"], label="3rd").classes("w-full")
+                    ui.separator()
+                    ui.label("Market Type").classes("text-subtitle2 q-mt-md")
+                    self._edit_market_type = ui.select(
+                        options=[
+                            {"label": "Futures", "value": "futures"},
+                            {"label": "Spot", "value": "spot"},
+                            {"label": "Swap", "value": "swap"},
+                        ],
+                        label="Market Type"
+                    ).classes("w-full")
+
+                with ui.tab_panel(api_tab):
+                    # API settings
+                    self._edit_api_mode = ui.select(
+                        options=[{"label": "Public API (no auth)", "value": "public"},
+                                 {"label": "Private API (with auth)", "value": "private"}],
+                        label="API Mode"
+                    ).classes("w-full q-mb-md")
+                    self._edit_api_key = ui.input(label="API Key", password=True, password_toggle_button=True).classes("w-full q-mb-md")
+                    self._edit_api_secret = ui.input(label="API Secret", password=True, password_toggle_button=True).classes("w-full q-mb-md")
+                    self._edit_api_passphrase = ui.input(label="API Passphrase (required for OKX, BitGet)", password=True, password_toggle_button=True).classes("w-full q-mb-md")
+                    ui.label("API URL (optional)").classes("text-subtitle2 q-mt-md")
+                    self._edit_api_url = ui.input(label="Custom API URL", placeholder="https://api.exchange.com").classes("w-full")
+
+                with ui.tab_panel(ws_tab):
+                    # WebSocket settings
+                    ui.label("WebSocket Settings").classes("text-subtitle2 q-mb-md")
+                    self._edit_ws_concurrency = ui.number(label="Concurrency", min=1, max=50, value=10).classes("w-full q-mb-md")
+                    self._edit_ws_timeout = ui.number(label="Timeout (seconds)", min=1.0, max=30.0, value=10.0, step=0.5).classes("w-full q-mb-md")
+                    self._edit_ws_retries = ui.number(label="Retries", min=0, max=10, value=3).classes("w-full")
+
+                with ui.tab_panel(symbol_tab):
+                    # Symbol format and commission settings
+                    ui.label("Symbol Normalization").classes("text-subtitle2 q-mb-md")
+                    self._edit_symbol_format = ui.select(
+                        options=[
+                            {"label": "/USDT (BTC/USDT)", "value": "/USDT"},
+                            {"label": "-USDT (BTC-USDT)", "value": "-USDT"},
+                            {"label": "USDT (BTCUSDT)", "value": "USDT"},
+                            {"label": ".USDT.P (BTC-USDT.P)", "value": ".USDT.P"},
+                        ],
+                        label="Symbol Format Mask"
+                    ).classes("w-full q-mb-md")
+                    ui.label("Trading Commission").classes("text-subtitle2 q-mt-md")
+                    self._edit_default_commission = ui.number(
+                        label="Default Commission (e.g., 0.0002 for 0.02%)",
+                        min=0.0,
+                        max=0.01,
+                        step=0.0001,
+                        value=0.0002
+                    ).classes("w-full q-mb-md")
+                    self._edit_commission = ui.number(
+                        label="Override Commission (optional, leave empty to use default)",
+                        min=0.0,
+                        max=0.01,
+                        step=0.0001,
+                        value=None
+                    ).classes("w-full")
+
+            # Buttons
+            with ui.row().classes("q-mt-md gap-2"):
+                ui.button("Save", on_click=self._save_exchange_edit).props("color=primary")
+                ui.button("Delete", on_click=self._delete_exchange).props("color=negative")
+                ui.button("Cancel", on_click=dialog.close).props("flat")
+
+    def _build_add_dialog(self) -> None:
+        """Build add exchange dialog."""
+        with ui.dialog() as dialog, ui.card().classes("q-pa-md"):
+            self._add_dialog = dialog
+            ui.label("Add Exchange").classes("text-h6 q-mb-md")
+
+            self._add_exchange_select = ui.select(
+                options=[
+                    {"label": "Binance", "value": "binance"},
+                    {"label": "Bybit", "value": "bybit"},
+                    {"label": "OKX", "value": "okx"},
+                    {"label": "Gate.io", "value": "gate"},
+                    {"label": "KuCoin", "value": "kucoin"},
+                    {"label": "Huobi", "value": "huobi"},
+                    {"label": "Bitget", "value": "bitget"},
+                ],
+                label="Select Exchange"
+            ).classes("w-full q-mb-md")
+
+            with ui.row().classes("gap-2"):
+                ui.button("Add", on_click=self._add_exchange).props("color=primary")
+                ui.button("Cancel", on_click=dialog.close).props("flat")
+
+    def _populate_edit_dialog(self, ex: Any) -> None:
+        """Populate edit dialog with exchange data."""
+        self._edit_enabled.set_value(ex.enabled)
+        
+        priority = list(ex.priority) if ex.priority else ["rest", "websocket", "web"]
+        self._edit_priority_1.set_value(priority[0] if len(priority) > 0 else "rest")
+        self._edit_priority_2.set_value(priority[1] if len(priority) > 1 else "websocket")
+        self._edit_priority_3.set_value(priority[2] if len(priority) > 2 else "web")
+
+        has_credentials = bool(getattr(ex, 'api_key', None) and getattr(ex, 'api_secret', None))
+        api_mode_value = "private" if has_credentials else "public"
+        self._edit_api_mode.set_value(api_mode_value)
+        
+        if hasattr(ex, 'api_key'):
+            self._edit_api_key.set_value(getattr(ex, 'api_key', '') or '')
+        if hasattr(ex, 'api_secret'):
+            self._edit_api_secret.set_value(getattr(ex, 'api_secret', '') or '')
+        if hasattr(ex, 'api_passphrase'):
+            self._edit_api_passphrase.set_value(getattr(ex, 'api_passphrase', '') or '')
+        if hasattr(ex, 'api_url'):
+            self._edit_api_url.set_value(getattr(ex, 'api_url', '') or '')
+
+        self._edit_ws_concurrency.set_value(getattr(ex, 'ws_concurrency', 10))
+        self._edit_ws_timeout.set_value(getattr(ex, 'ws_timeout', 10.0))
+        self._edit_ws_retries.set_value(getattr(ex, 'ws_retries', 3))
+
+        # Market type
+        market_type = getattr(ex, 'market_type', 'futures') or 'futures'
+        self._edit_market_type.set_value(market_type)
+
+        # Symbol format
+        symbol_format = getattr(ex, 'symbol_format', '/USDT') or '/USDT'
+        self._edit_symbol_format.set_value(symbol_format)
+
+        # Commission
+        default_commission = getattr(ex, 'default_commission', 0.0002) or 0.0002
+        self._edit_default_commission.set_value(default_commission)
+        
+        commission = getattr(ex, 'commission', None)
+        self._edit_commission.set_value(commission)
+
+    def _populate_add_dialog(self) -> None:
+        """Reset add dialog."""
+        self._add_exchange_select.set_value(None)
+
+    def _save_exchange_edit(self) -> None:
+        """Save exchange edit."""
+        if not self._current_edit_exchange_id:
+            return
+        
+        ex = next((e for e in self.state.config.exchanges if e.id == self._current_edit_exchange_id), None)
+        if not ex:
+            ui.notify("Exchange not found", type="negative")
+            return
+        
+        # Update settings
+        ex.enabled = self._edit_enabled.value
+        
+        priority = [
+            self._edit_priority_1.value or "rest",
+            self._edit_priority_2.value or "websocket",
+            self._edit_priority_3.value or "web",
+        ]
+        # Remove duplicates while preserving order
+        seen = set()
+        ex.priority = [p for p in priority if not (p in seen or seen.add(p))]
+
+        api_mode = self._edit_api_mode.value
+        if api_mode == "public":
+            ex.api_key = None
+            ex.api_secret = None
+            ex.api_passphrase = None
+        else:
+            ex.api_key = self._edit_api_key.value.strip() or None
+            ex.api_secret = self._edit_api_secret.value.strip() or None
+            ex.api_passphrase = self._edit_api_passphrase.value.strip() or None
+
+        # API URL
+        ex.api_url = self._edit_api_url.value.strip() or None
+
+        # WebSocket settings
+        ex.ws_concurrency = int(self._edit_ws_concurrency.value or 10)
+        ex.ws_timeout = float(self._edit_ws_timeout.value or 10.0)
+        ex.ws_retries = int(self._edit_ws_retries.value or 3)
+
+        # Market type
+        ex.market_type = self._edit_market_type.value or "futures"
+
+        # Symbol format
+        ex.symbol_format = self._edit_symbol_format.value or "/USDT"
+
+        # Commission
+        ex.default_commission = float(self._edit_default_commission.value or 0.0002)
+        commission_override = self._edit_commission.value
+        ex.commission = float(commission_override) if commission_override is not None else None
+
+        self._edit_dialog.close()
+        self._render_connections_table()
+        ui.notify("Exchange updated", type="positive")
+
+    def _delete_exchange(self) -> None:
+        """Delete exchange (from edit dialog)."""
+        if not self._current_edit_exchange_id:
+            return
+        
+        self.state.config.exchanges = [e for e in self.state.config.exchanges if e.id != self._current_edit_exchange_id]
+        self._edit_dialog.close()
+        self._render_connections_table()
+        ui.notify("Exchange deleted", type="positive")
+
+    def _quick_delete_exchange(self, exchange_id: str) -> None:
+        """Quick delete exchange with confirmation (from table)."""
+        def do_delete():
+            self.state.config.exchanges = [e for e in self.state.config.exchanges if e.id != exchange_id]
+            self._render_connections_table()
+            ui.notify(f"Exchange {exchange_id} deleted", type="positive")
+            dialog.close()
+
+        with ui.dialog() as dialog:
+            with ui.card().classes("q-pa-md"):
+                ui.label(f"Delete exchange '{exchange_id}'?").classes("text-h6 q-mb-md")
+                ui.label("This will remove the exchange from the configuration.").classes("text-body2")
+                with ui.row().classes("q-mt-md gap-2"):
+                    ui.button("Delete", on_click=do_delete).props("color=negative")
+                    ui.button("Cancel", on_click=dialog.close).props("flat")
+        
+        dialog.open()
+
+    def _add_exchange(self) -> None:
+        """Add new exchange."""
+        exchange_id = self._add_exchange_select.value
+        if not exchange_id:
+            ui.notify("Please select an exchange", type="warning")
+            return
+        
+        # Check if already exists
+        if any(e.id == exchange_id for e in self.state.config.exchanges):
+            ui.notify(f"Exchange {exchange_id} already exists", type="warning")
+            return
+        
+        # Create new exchange config
+        from src.data.models import ExchangeConfig
+        new_ex = ExchangeConfig(
+            id=exchange_id,
+            name=exchange_id.capitalize(),
+            enabled=True,
+            priority=["rest", "websocket", "web"],
+            ws_concurrency=10,
+            ws_timeout=10.0,
+            ws_retries=3,
+            market_type="futures",
+            symbol_format="/USDT",
+        )
+        self.state.config.exchanges.append(new_ex)
+        
+        self._add_dialog.close()
+        self._render_connections_table()
+        ui.notify(f"Exchange {exchange_id} added", type="positive")
 
     def _render_exchange_cards(self) -> None:
-        """Render configuration cards for each exchange."""
-        self._exchange_cards.clear()
-        self._exchange_inputs.clear()
-        
-        for ex in self.state.config.exchanges:
-            with self._exchange_cards:
-                self._render_exchange_card(ex)
+        """Legacy method - deprecated."""
+        pass
 
     def _render_exchange_card(self, ex: Any) -> None:
-        """Render a single exchange configuration card."""
-        with ui.card().classes("w-full q-pa-md"):
-            with ui.row().classes("items-center gap-2"):
-                ui.icon("account_balance", color="primary")
-                ui.label(f"{ex.name} ({ex.id})").classes("text-subtitle1")
-                ui.switch("Enabled", value=ex.enabled, on_change=lambda e, ex=ex: self._update_enabled(ex, e.value)).classes("ml-auto")
-            
-            ui.separator().classes("my-2")
-            
-            # API Mode selector
-            has_credentials = bool(getattr(ex, 'api_key', None) and getattr(ex, 'api_secret', None))
-            initial_mode = "private" if has_credentials else "public"
-            with ui.row().classes("items-center gap-2 q-mb-md"):
-                ui.icon("security", color="info", size="sm")
-                api_mode = ui.select(
-                    options=[
-                        {"label": "Public API (no authentication)", "value": "public"},
-                        {"label": "Private API (with authentication)", "value": "private"},
-                    ],
-                    value=None,  # Start with None, will be set after render
-                    label="API Mode",
-                    on_change=lambda e, ex=ex: self._update_api_mode(ex, e.value)
-                ).classes("w-full")
-            # Set value after creating the select element
-            api_mode.set_value(initial_mode)
-            
-            # API Key and Secret (shown only in private mode)
-            with ui.column().classes("w-full gap-4") as self._api_credentials_panel:
-                api_key_input = ui.input(
-                    label="API Key",
-                    placeholder="Enter API key (optional for public API)",
-                    password=True,
-                    password_toggle_button=True,
-                    on_change=lambda e, ex=ex: self._update_api_key(ex, e.value)
-                ).classes("w-full")
-                if has_credentials:
-                    api_key_input.set_value(getattr(ex, 'api_key', ''))
-                
-                api_secret_input = ui.input(
-                    label="API Secret",
-                    placeholder="Enter API secret (optional for public API)",
-                    password=True,
-                    password_toggle_button=True,
-                    on_change=lambda e, ex=ex: self._update_api_secret(ex, e.value)
-                ).classes("w-full")
-                if has_credentials:
-                    api_secret_input.set_value(getattr(ex, 'api_secret', ''))
-            
-            # Connection method priority
-            ui.label("Connection Priority").classes("text-caption q-mt-md")
-            with ui.row().classes("gap-2"):
-                ui.select(
-                    ["rest", "websocket", "web"],
-                    value=ex.priority[0] if ex.priority else "rest",
-                    label="1st",
-                    on_change=lambda e, ex=ex: self._update_priority(ex, 0, e.value)
-                ).classes("w-1/3")
-                ui.select(
-                    ["rest", "websocket", "web"],
-                    value=ex.priority[1] if len(ex.priority) > 1 else "websocket",
-                    label="2nd",
-                    on_change=lambda e, ex=ex: self._update_priority(ex, 1, e.value)
-                ).classes("w-1/3")
-                ui.select(
-                    ["rest", "websocket", "web"],
-                    value=ex.priority[2] if len(ex.priority) > 2 else "web",
-                    label="3rd",
-                    on_change=lambda e, ex=ex: self._update_priority(ex, 2, e.value)
-                ).classes("w-1/3")
-            
-            # Market type selector
-            ui.label("Market Type").classes("text-caption q-mt-md")
-            market_type_value = getattr(ex, 'market_type', 'futures') or 'futures'
-            market_type = ui.select(
-                options=[
-                    {"label": "Futures (for funding rates)", "value": "futures"},
-                    {"label": "Swap", "value": "swap"},
-                    {"label": "Spot", "value": "spot"},
-                ],
-                value=None,
-                on_change=lambda e, ex=ex: self._update_market_type(ex, e.value)
-            ).classes("w-full")
-            market_type.set_value(market_type_value)
-            
-            # WebSocket settings
-            ui.label("WebSocket Settings").classes("text-caption q-mt-md")
-            with ui.row().classes("gap-4"):
-                ui.number(
-                    label="Concurrency",
-                    value=ex.ws_concurrency,
-                    min=1,
-                    max=50,
-                    step=1,
-                    on_change=lambda e, ex=ex: self._update_ws_concurrency(ex, e.value)
-                ).classes("w-1/4")
-                ui.number(
-                    label="Timeout (s)",
-                    value=ex.ws_timeout,
-                    min=1.0,
-                    max=30.0,
-                    step=0.5,
-                    on_change=lambda e, ex=ex: self._update_ws_timeout(ex, e.value)
-                ).classes("w-1/4")
-                ui.number(
-                    label="Retries",
-                    value=ex.ws_retries,
-                    min=0,
-                    max=10,
-                    step=1,
-                    on_change=lambda e, ex=ex: self._update_ws_retries(ex, e.value)
-                ).classes("w-1/4")
-            
-            # Custom API endpoint (optional)
-            ui.label("Custom API Endpoint (optional)").classes("text-caption q-mt-md")
-            custom_endpoint = ui.input(
-                label="API URL",
-                placeholder="https://api.example.com (leave empty for default)",
-                value=getattr(ex, 'api_url', '') or '',
-                on_change=lambda e, ex=ex: self._update_api_url(ex, e.value)
-            ).classes("w-full")
-            
-            # Info about public API
-            ui.label(
-                "ℹ️ Public API: No authentication required. "
-                "Some exchanges may have rate limits or limited data access."
-            ).classes("text-caption text-grey q-mt-md")
-            
-            # Status indicator
-            status = self._indicator_for(ex.id)
-            mode_text = "Private API" if has_credentials else "Public API"
-            ui.label(f"Status: {status} | Mode: {mode_text}").classes("text-caption text-grey q-mt-md")
+        """Legacy method - deprecated."""
+        pass
             
     def _build_home_panel(self) -> None:
         """Home tab: Top 10 arbitrage opportunities by PNL."""
@@ -337,7 +643,7 @@ class SettingsUI:
         if self.adapter is None:
             ui.notify("Adapter not configured", type="warning")
             return
-
+        
         try:
             # Fetch data from all enabled exchanges
             cfg = self.manager.load()
@@ -690,32 +996,6 @@ class SettingsUI:
                 return f"{hours}h {minutes}m"
             return f"{hours}h"
 
-    def _build_settings_panel(self) -> None:
-        ui.label("⚙️ Настройки").classes("text-h5 q-mb-md")
-
-        self._trade_amount_input = ui.number(
-            label="Сумма сделки для одной ноги (USDT)",
-            value=self.state.trade_amount_per_leg,
-            min=1.0,
-            step=100.0,
-        ).classes("w-full")
-        self._trade_amount_input.on(
-            "update:model-value",
-            lambda e: self._on_trade_amount_changed(e.args),
-        )
-
-        ui.separator()
-        ui.label(f"Символы: {', '.join(self.state.config.symbols)}").classes("text-caption")
-        ui.label("Биржи").classes("text-subtitle1")
-
-        for exchange in self.state.config.exchanges:
-            self._build_exchange_row(exchange)
-
-        ui.separator()
-        with ui.row().classes("gap-4"):
-            ui.button("💾 Save Config", on_click=self._save_config).props("color=primary")
-            ui.button("🔄 Test Connections", on_click=self._test_connections).props("color=secondary")
-
     def _build_symbols_panel(self) -> None:
         ui.label("📊 Управление символами").classes("text-h5 q-mb-md")
         ui.label(
@@ -888,109 +1168,8 @@ class SettingsUI:
             logger.exception("Failed to remove symbol")
             ui.notify(f"Ошибка: {exc}", type="negative")
 
-    def _build_exchange_row(self, exchange: ExchangeConfig) -> None:
-        with ui.row().classes("w-full items-center gap-4 q-py-sm"):
-            enabled = ui.checkbox("", value=exchange.enabled)
-            self._enabled_inputs[exchange.id] = enabled
-            ui.label(exchange.name).classes("w-32")
-            status = ui.label(self._indicator_for(exchange.id))
-            self._status_labels[exchange.id] = status
-            
-            # Symbol format selector + custom input
-            symbol_format = ui.select(
-                label="Format",
-                value=exchange.symbol_format,
-                options=self._known_formats,
-            ).classes("w-28")
-            self._symbol_format_inputs[exchange.id] = symbol_format
-            custom_format = ui.input(
-                label="Или свой формат",
-                placeholder="например: /PERP или .USDT.P",
-                value="",
-            ).classes("w-32")
-            self._symbol_format_custom_inputs[exchange.id] = custom_format
-
-            # Превью примера преобразования (например: BTC -> BTC/USDT)
-            preview = ui.label(self._format_example(exchange.symbol_format)).classes("text-caption")
-            self._symbol_format_preview[exchange.id] = preview
-
-            # Обработчики изменения значения селекта и кастомного поля
-            def _on_change(_, ex_id=exchange.id):
-                self._update_format_preview(ex_id)
-
-            symbol_format.on("update:model-value", _on_change)
-            custom_format.on("update:model-value", _on_change)
-            
-            commission = ui.number(
-                label="commission",
-                value=exchange.effective_commission(),
-                min=0.0,
-                max=1.0,
-                step=0.01,
-                format="%.4f",
-            ).classes("w-40")
-            self._commission_inputs[exchange.id] = commission
-
     def _indicator_for(self, exchange_id: str) -> str:
         return self.state.source_indicators.get(exchange_id, "🔴")
-
-    def _update_enabled(self, exchange: Any, value: bool) -> None:
-        """Update enabled status for exchange."""
-        exchange.enabled = value
-        logger.info(f"Updated enabled for {exchange.id}: {value}")
-
-    def _update_api_key(self, exchange: Any, value: str) -> None:
-        """Update API key for exchange."""
-        if not hasattr(exchange, 'api_key'):
-            exchange.api_key = ''
-        exchange.api_key = value.strip() if value else ''
-        logger.info(f"Updated API key for {exchange.id}")
-
-    def _update_api_secret(self, exchange: Any, value: str) -> None:
-        """Update API secret for exchange."""
-        if not hasattr(exchange, 'api_secret'):
-            exchange.api_secret = ''
-        exchange.api_secret = value.strip() if value else ''
-        logger.info(f"Updated API secret for {exchange.id}")
-
-    def _update_api_url(self, exchange: Any, value: str) -> None:
-        """Update custom API URL for exchange."""
-        exchange.api_url = value.strip() if value else None
-        logger.info(f"Updated API URL for {exchange.id}: {value}")
-
-    def _update_api_mode(self, exchange: Any, value: str) -> None:
-        """Update API mode (public/private) for exchange."""
-        if value == "public":
-            # Clear credentials for public mode
-            exchange.api_key = None
-            exchange.api_secret = None
-        else:
-            # Keep credentials for private mode
-            if not hasattr(exchange, 'api_key'):
-                exchange.api_key = ''
-            if not hasattr(exchange, 'api_secret'):
-                exchange.api_secret = ''
-        logger.info(f"Updated API mode for {exchange.id}: {value}")
-
-    def _update_market_type(self, exchange: Any, value: str) -> None:
-        """Update market type for exchange."""
-        exchange.market_type = value
-        logger.info(f"Updated market_type for {exchange.id}: {value}")
-
-    def _update_ws_concurrency(self, exchange: Any, value: float) -> None:
-        """Update WebSocket concurrency for exchange."""
-        exchange.ws_concurrency = int(value)
-        logger.info(f"Updated ws_concurrency for {exchange.id}: {value}")
-
-    def _update_ws_timeout(self, exchange: Any, value: float) -> None:
-        """Update WebSocket timeout for exchange."""
-        exchange.ws_timeout = float(value)
-        logger.info(f"Updated ws_timeout for {exchange.id}: {value}")
-
-    def _update_ws_retries(self, exchange: Any, value: float) -> None:
-        """Update WebSocket retries for exchange."""
-        exchange.ws_retries = int(value)
-        logger.info(f"Updated ws_retries for {exchange.id}: {value}")
 
     def _on_trade_amount_changed(self, value: Any) -> None:
         if value is None:
@@ -1005,120 +1184,6 @@ class SettingsUI:
         except (OSError, ValueError) as exc:
             logger.exception("Failed to persist trade amount")
             ui.notify(f"Ошибка сохранения: {exc}", type="negative")
-
-    def _collect_exchanges(self) -> list[ExchangeConfig]:
-        updated: list[ExchangeConfig] = []
-        for ex in self.state.config.exchanges:
-            enabled_box = self._enabled_inputs.get(ex.id)
-            commission_box = self._commission_inputs.get(ex.id)
-            format_box = self._symbol_format_inputs.get(ex.id)
-            custom_box = self._symbol_format_custom_inputs.get(ex.id)
-            # Prefer custom user input when provided
-            custom_val = None
-            if custom_box and getattr(custom_box, "value", None):
-                try:
-                    custom_val = str(custom_box.value).strip()
-                except Exception:
-                    custom_val = None
-
-            chosen_format = (
-                custom_val
-                if custom_val
-                else (str(format_box.value) if format_box and format_box.value is not None else ex.symbol_format)
-            )
-
-            updated.append(
-                ex.model_copy(
-                    update={
-                        "enabled": bool(enabled_box.value) if enabled_box else ex.enabled,
-                        "commission": float(commission_box.value)
-                        if commission_box and commission_box.value is not None
-                        else ex.effective_commission(),
-                        "symbol_format": chosen_format,
-                    }
-                )
-            )
-        return updated
-
-    def _format_example(self, fmt: str, ticker: str = "BTC") -> str:
-        """Вернуть пример преобразования `ticker` по формату `fmt`.
-
-        Простая логика:
-        - если в формате есть placeholder `{T}` или `{ticker}` — заменить
-        - если формат начинается с `/` или `-` — добавить после тикера
-        - если формат равен `USDT` или просто содержит `USDT` без разделителей — вернуть `BT CUSDT`
-        - иначе просто конкатенировать
-        """
-        if not fmt:
-            return ""
-        s = str(fmt).strip()
-        if not s:
-            return ""
-        if "{T}" in s or "{ticker}" in s.lower():
-            return s.replace("{T}", ticker).replace("{ticker}", ticker)
-        if s.startswith("/") or s.startswith("-") or s.startswith("."):
-            return f"{ticker}{s}"
-        # Если формат содержит USDT и нет разделителей — BTCUSDT
-        if "USDT" in s and all(sep not in s for sep in ["/", "-", "."]):
-            return f"{ticker}{s}"
-        # По умолчанию: добавляем в конец
-        return f"{ticker}{s}"
-
-    def _update_format_preview(self, exchange_id: str) -> None:
-        """Обновить preview-лейбл для конкретной биржи."""
-        format_box = self._symbol_format_inputs.get(exchange_id)
-        custom_box = self._symbol_format_custom_inputs.get(exchange_id)
-        preview_label = self._symbol_format_preview.get(exchange_id)
-        if preview_label is None:
-            return
-        custom_val = None
-        if custom_box and getattr(custom_box, "value", None):
-            try:
-                custom_val = str(custom_box.value).strip()
-            except Exception:
-                custom_val = None
-        chosen = (
-            custom_val
-            if custom_val
-            else (str(format_box.value) if format_box and format_box.value is not None else "")
-        )
-        example = self._format_example(chosen)
-        preview_label.set_text(f"Пример: {example}")
-
-    async def _save_config(self) -> None:
-        try:
-            config = self.state.config.model_copy(
-                update={
-                    "trade_amount_per_leg": float(self._trade_amount_input.value)
-                    if self._trade_amount_input
-                    else self.state.trade_amount_per_leg,
-                    "exchanges": self._collect_exchanges(),
-                }
-            )
-            AppConfig.model_validate(config.model_dump())
-            self.manager.save(config)
-            self.state.config = config
-            ui.notify("Конфигурация сохранена", type="positive")
-        except (OSError, ValueError) as exc:
-            logger.exception("Save config failed")
-            ui.notify(f"Ошибка: {exc}", type="negative")
-
-    async def _test_connections(self) -> None:
-        if self.adapter is None:
-            ui.notify("FallbackAdapter не подключён", type="warning")
-            return
-        ui.notify("Проверка подключений...", type="info")
-        for ex in self._collect_exchanges():
-            if not ex.enabled:
-                continue
-            try:
-                await self.adapter.fetch_many(ex.id, self.state.config.symbols)
-                self.state.source_indicators[ex.id] = self.adapter.get_status(ex.id).indicator
-            except Exception as exc:
-                self.state.source_indicators[ex.id] = "🔴"
-                logger.warning("test_connection_failed", extra={"exchange": ex.id, "error": str(exc)})
-        self._refresh_status_indicators()
-        ui.notify("Проверка завершена", type="positive")
 
     async def _save_connections(self) -> None:
         """Save connection settings."""
@@ -1146,21 +1211,13 @@ class SettingsUI:
                 self.state.source_indicators[ex.id] = "🔴"
                 logger.warning("test_connection_failed", extra={"exchange": ex.id, "error": str(exc)})
         
-        self._refresh_status_indicators()
         ui.notify("Connection test completed", type="positive")
 
-    def _refresh_status_indicators(self) -> None:
+    def _refresh_connections_status(self) -> None:
+        """Refresh connection status indicators in the UI."""
         if self.adapter is not None:
             for ex_id, status in self.adapter.all_statuses().items():
                 self.state.source_indicators[ex_id] = status.indicator
-        for ex_id, label in self._status_labels.items():
-            label.set_text(self._indicator_for(ex_id))
-
-    def update_source_status(self, exchange_id: str, indicator: str) -> None:
-        self.state.source_indicators[exchange_id] = indicator
-        label = self._status_labels.get(exchange_id)
-        if label is not None:
-            label.set_text(indicator)
 
 
 def create_app(
