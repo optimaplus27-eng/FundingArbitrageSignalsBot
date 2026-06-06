@@ -1,10 +1,35 @@
 # MVP Статус Репорт
 
-**Дата**: 1 июня 2026  
-**Статус**: ✅ PRODUCTION-READY  
-**Тесты**: 47/47 passing  
+**Дата**: 5 июня 2026  
+**Статус**: ✅ ФАЗА 0 ЗАВЕРШЕНА  
+**Тесты**: 68/68 passing  
+
+## Проведённые изменения (Фаза 0)
+
+### ✅ Исправлено
+- **3 падающих теста** в `test_multi_symbol_fetch.py` - исправлена логика CustomFetcher
+- **Добавлено поле `api_passphrase`** в `ExchangeConfig` для OKX/BitGet
+- **UI CONNECTIONS** - добавлено поле API Passphrase в модальное окно редактирования
+- **CODE_RULES.md** - добавлены правила MVP и спецификации API бирж
+- **Циклический импорт** - перемещён DEFAULT_SYMBOLS в models.py
+
+### ✅ Реализовано
+- Поддержка 3-х полей API для OKX/BitGet (key, secret, passphrase)
+- Поддержка 2-х полей API для Binance/Bybit (key, secret)
+- Все 68 тестов проходят
+- **API ключи добавлены** для Binance, Bybit, OKX, BitGet (но требуют доп. настройки для работы)
+
+### ⚠️ Известные проблемы
+- **CCXT API не работает** с реальными данными из-за проблем с market_type и endpoints
+- **Рекомендация:** использовать демо-данные в UI для тестирования функциональности
 
 ## Что Реализовано
+
+### ✅ ФАЗА 0: Исправление критических проблем (ЗАВЕРШЕНА)
+- Все 68 тестов проходят (`pytest tests/ -q` → 68/68 passed)
+- Добавлено поле `api_passphrase` для OKX/BitGet
+- Исправлена логика CustomFetcher в FallbackAdapter
+- CODE_RULES.md обновлён с правилами MVP
 
 ### Ядро Системы
 - ✅ **BaseFetcher Pattern**: Абстракция для REST, WebSocket, Web источников
@@ -130,11 +155,11 @@ pytest tests/integration/test_arbitrage_demo.py -v -s  # Demo с сигнала�
 
 | Phase | Timeline | Focus | Status |
 |-------|----------|-------|--------|
-| **0 MVP** | ✅ Done | 3 exchanges, core signals | **COMPLETE** |
-| **1** | 2-3 дня | 15 exchanges | Ready to start |
-| **2** | 2-3 дня | Auto-discover 1000+ symbols | Depends on Phase 1 |
-| **3** | 3-5 дней | WS connection pooling | Depends on Phase 2 |
-| **4** | 4-7 дней | Production K8s/Docker | Depends on Phase 3 |
+| **0 MVP** | ✅ Done | Исправление тестов, api_passphrase | **COMPLETE** |
+| **1** | 1-2 дня | Реальные данные (Binance Only) | Ready to start |
+| **2** | 2-3 дня | Multi-Exchange (Binance + Bybit + OKX) | Depends on Phase 1 |
+| **3** | 1 день | Telegram/Email уведомления | Depends on Phase 2 |
+| **4** | 1 день | Финальная валидация | Depends on Phase 3 |
 
 ## Verified Behavior
 
@@ -164,10 +189,20 @@ pytest tests/integration/test_arbitrage_demo.py -v -s  # Demo с сигнала�
 
 ## Следующие Шаги
 
-1. **Immediate**: Запустить MVP через UI, add свои символы, проверить сигналы
-2. **Week 1**: Phase 1 - expand to 15 exchanges
-3. **Week 2**: Phase 2 - symbol auto-discovery
-4. **Week 3+**: Phase 3 (pooling), Phase 4 (infra)
+### ФАЗА 1: Реальные данные (Binance Only) - 1-2 дня
+1. **Добавить API ключи Binance** в config/exchanges.yaml
+2. **Проверить fetch** с реальными данными: `python main.py --run-once`
+3. **Валидация**: реальные сигналы в UI (не демо)
+
+### ФАЗА 2: Multi-Exchange - 2-3 дня
+1. **Добавить API ключи Bybit и OKX**
+2. **Проверить параллельный fetch** 3 бирж
+3. **Проверить arbitrage** между всеми парами
+
+### ФАЗА 3-4: Уведомления и финальная валидация - 2 дня
+1. Настроить Telegram (опционально)
+2. Полный тестовый прогон
+3. End-to-end проверка
 
 ---
 

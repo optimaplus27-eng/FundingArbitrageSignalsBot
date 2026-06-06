@@ -8,9 +8,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, Field, field_validator
 
-from src.data.models import ExchangeConfig
-
-DEFAULT_SYMBOLS: list[str] = ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
+from src.data.models import ExchangeConfig, DEFAULT_SYMBOLS
 
 
 class AppConfig(BaseModel):

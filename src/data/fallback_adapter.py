@@ -18,8 +18,7 @@ from src.data.fetchers import (
     DefaultRESTFetcher,
     DefaultWSFetcher,
 )
-from src.data.models import DataSourceKind, ExchangeConfig, NormalizedFundingData
-from src.utils.config_manager import DEFAULT_SYMBOLS
+from src.data.models import DataSourceKind, ExchangeConfig, NormalizedFundingData, DEFAULT_SYMBOLS
 
 logger = logging.getLogger(__name__)
 

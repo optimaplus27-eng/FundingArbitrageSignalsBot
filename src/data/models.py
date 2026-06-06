@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 ExchangeId = str
 
+DEFAULT_SYMBOLS: list[str] = ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
+
 
 class DataSourceKind(str, Enum):
     REST = "rest"
