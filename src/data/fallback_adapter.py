@@ -109,18 +109,16 @@ class FallbackAdapter:
             if kind not in self._fetchers_by_kind:
                 continue
             
-            # For REST fetcher, choose between public and private based on credentials
+            # For REST fetcher, always use DefaultRESTFetcher with market_type
+            # Private API is not needed for fetchFundingRates (public endpoint)
             if kind == DataSourceKind.REST:
                 # Check if we have a custom REST fetcher (for tests)
                 custom_fetcher = self._fetchers_by_kind.get(kind)
                 if isinstance(custom_fetcher, CustomFetcher):
                     # Use custom fetcher for tests
                     result.append(custom_fetcher)
-                elif config.api_key and config.api_secret:
-                    # Use authenticated fetcher for private API
-                    result.append(APIRESTFetcher(config))
                 else:
-                    # Use public fetcher (no authentication) with market type
+                    # Use public fetcher with market type (futures/swap)
                     market_type = getattr(config, 'market_type', 'futures')
                     result.append(DefaultRESTFetcher(market_type=market_type))
                 continue

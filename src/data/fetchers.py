@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from src.data.exceptions import DataSourceError
-from src.data.models import DataSourceKind, NormalizedFundingData
+from src.data.models import DataSourceKind, NormalizedFundingData, ExchangeConfig
 
 logger = logging.getLogger(__name__)
 
@@ -60,33 +60,38 @@ class APIRESTFetcher(BaseFetcher):
         # Build config with API credentials
         config: dict[str, Any] = {
             "enableRateLimit": True,
+            "options": self._get_exchange_options(exchange_id),
         }
         
         # Add API credentials if configured
         if self._config.api_key and self._config.api_secret:
             config["apiKey"] = self._config.api_key
             config["secret"] = self._config.api_secret
+            # OKX requires passphrase
+            if hasattr(self._config, 'api_passphrase') and self._config.api_passphrase:
+                config["password"] = self._config.api_passphrase
         
         # Add custom API URL if configured
         if self._config.api_url:
-            config["urls"] = {"api": self._config.api_url}
-
-        # Set market type for futures/swap
-        market_type = getattr(self._config, 'market_type', 'futures')
-        if market_type in ['futures', 'swap']:
-            config["options"] = {"defaultType": market_type}
+            if "urls" not in config:
+                config["urls"] = {}
+            config["urls"]["api"] = self._config.api_url
 
         exchange: Any = exchange_class(config)
         try:
             await exchange.load_markets()
             
+            # Convert symbols to exchange-specific format
+            exchange_symbols = [self._to_exchange_symbol(exchange_id, exchange, sym) for sym in symbols]
+            
             # Check if exchange supports futures funding rates
             if not exchange.has.get("fetchFundingRates", False):
                 if not exchange.has.get("fetchFundingRate", False):
-                    raise DataSourceError("fetchFundingRates not supported by this exchange")
+                    raise DataSourceError(f"fetchFundingRates not supported by {exchange_id}")
 
             # Fetch funding rates
-            payload = await exchange.fetch_funding_rates(symbols)
+            logger.info(f"fetching_funding_rates", extra={"exchange": exchange_id, "symbols": exchange_symbols})
+            payload = await exchange.fetch_funding_rates(exchange_symbols)
             items: list[dict[str, Any]]
             if isinstance(payload, dict):
                 items = list(payload.values())
@@ -100,8 +105,12 @@ class APIRESTFetcher(BaseFetcher):
                 row = self._parse_item(exchange_id, item, exchange)
                 if row is not None and row.symbol in symbols:
                     rows.append(row)
+            
             if not rows:
+                logger.warning(f"no_matching_symbols", extra={"exchange": exchange_id, "requested": symbols})
                 raise DataSourceError("REST batch returned no matching symbols")
+            
+            logger.info(f"fetch_complete", extra={"exchange": exchange_id, "fetched": len(rows)})
             return rows
         except Exception as exc:
             logger.error(f"API fetch failed for {exchange_id}: {exc}")
@@ -109,31 +118,94 @@ class APIRESTFetcher(BaseFetcher):
         finally:
             await exchange.close()
 
+    def _get_exchange_options(self, exchange_id: str) -> dict:
+        """Get exchange-specific CCXT options for futures."""
+        market_type = getattr(self._config, 'market_type', 'futures')
+        
+        # Exchange-specific options
+        options = {
+            "defaultType": "swap" if market_type == "futures" else market_type,
+        }
+        
+        # Specific exchange configurations
+        if exchange_id == "binance":
+            options.update({
+                "defaultType": "future",
+                "warnOnFuturesOperations": False,
+            })
+        elif exchange_id == "bybit":
+            options.update({
+                "defaultType": "swap",
+                "warnOnFuturesOperations": False,
+            })
+        elif exchange_id == "okx":
+            options.update({
+                "defaultType": "swap",
+                "warnOnFuturesOperations": False,
+            })
+        elif exchange_id == "bitget":
+            options.update({
+                "defaultType": "swap",
+                "warnOnFuturesOperations": False,
+            })
+        
+        return options
+
+    def _to_exchange_symbol(self, exchange_id: str, exchange: Any, symbol: str) -> str:
+        """Convert standard BTC/USDT format to exchange-specific symbol."""
+        try:
+            # Try to find market and get its ID
+            market = exchange.market(symbol)
+            return market["id"]
+        except Exception:
+            # Fallback: try common conversions
+            if exchange_id == "bybit":
+                # Bybit: BTC/USDT -> BTCUSDT
+                return symbol.replace("/", "")
+            elif exchange_id == "okx":
+                # OKX: BTC/USDT -> BTC-USDT-SWAP
+                base = symbol.split("/")[0]
+                return f"{base}-USDT-SWAP"
+            elif exchange_id == "bitget":
+                # BitGet: BTC/USDT -> BTCUSDT
+                return symbol.replace("/", "")
+            # Default: return as-is
+            return symbol
+
     def _parse_item(
         self,
         exchange_id: str,
         item: dict[str, Any],
         exchange: Any,
     ) -> NormalizedFundingData | None:
-        raw_symbol = str(item.get("symbol") or "")
+        raw_symbol = str(item.get("symbol") or item.get("pair") or "")
         if not raw_symbol:
             return None
         try:
+            # Try to convert back to standard format
             market = exchange.market(raw_symbol)
             unified = str(market.get("symbol") or raw_symbol)
         except (KeyError, TypeError):
-            unified = raw_symbol.split(":")[0]
-        rate = float(item.get("fundingRate") or 0.0)
-        mark = float(item.get("markPrice") or item.get("indexPrice") or 0.0)
+            # Fallback: try common patterns
+            if ":" in raw_symbol:
+                unified = raw_symbol.split(":")[0].replace("-", "/") + "/USDT"
+            elif "-" in raw_symbol and "USDT" in raw_symbol:
+                base = raw_symbol.split("-")[0]
+                unified = f"{base}/USDT"
+            else:
+                unified = raw_symbol.replace("USDT", "/USDT").replace("-SWAP", "")
+        
+        rate = float(item.get("fundingRate") or item.get("funding_rate") or 0.0)
+        mark = float(item.get("markPrice") or item.get("mark_price") or item.get("indexPrice") or 0.0)
         if mark <= 0:
             return None
         
         # Extract funding interval and next funding time from CCXT response
-        funding_interval = item.get("fundingInterval", 480)
-        if funding_interval <= 24:
+        funding_interval = item.get("fundingInterval", item.get("funding_interval", 480))
+        if isinstance(funding_interval, (int, float)) and funding_interval > 0 and funding_interval <= 24:
             funding_interval = funding_interval * 60
         
-        next_funding_ts = item.get("nextFundingTime")
+        next_funding_ts = item.get("nextFundingTime") or item.get("next_funding_time")
         next_funding_time = None
         if next_funding_ts:
             try:
@@ -179,15 +251,19 @@ class DefaultRESTFetcher(BaseFetcher):
 
         config = {
             "enableRateLimit": True,
-            "options": {"defaultType": self._market_type}
+            "options": self._get_exchange_options(exchange_id),
         }
         exchange: Any = exchange_class(config)
         try:
             await exchange.load_markets()
             if not exchange.has.get("fetchFundingRates", False):
-                raise DataSourceError("fetchFundingRates not supported")
+                raise DataSourceError(f"fetchFundingRates not supported by {exchange_id}")
 
-            payload = await exchange.fetch_funding_rates(symbols)
+            # Convert symbols to exchange-specific format
+            exchange_symbols = [self._to_exchange_symbol(exchange_id, exchange, sym) for sym in symbols]
+            
+            logger.info(f"fetching_public_funding_rates", extra={"exchange": exchange_id, "symbols": exchange_symbols})
+            payload = await exchange.fetch_funding_rates(exchange_symbols)
             items: list[dict[str, Any]]
             if isinstance(payload, dict):
                 items = list(payload.values())
@@ -201,8 +277,12 @@ class DefaultRESTFetcher(BaseFetcher):
                 row = self._parse_item(exchange_id, item, exchange)
                 if row is not None and row.symbol in symbols:
                     rows.append(row)
+            
             if not rows:
-                raise DataSourceError("REST batch returned no matching symbols")
+                logger.warning(f"no_matching_symbols", extra={"exchange": exchange_id, "requested": symbols})
+                raise DataSourceError("Public REST batch returned no matching symbols")
+            
+            logger.info(f"fetch_complete", extra={"exchange": exchange_id, "fetched": len(rows)})
             return rows
         except Exception as exc:
             logger.error(f"Public API fetch failed for {exchange_id}: {exc}")
@@ -210,30 +290,69 @@ class DefaultRESTFetcher(BaseFetcher):
         finally:
             await exchange.close()
 
+    def _get_exchange_options(self, exchange_id: str) -> dict:
+        """Get exchange-specific CCXT options for futures."""
+        options = {
+            "defaultType": "swap" if self._market_type == "futures" else self._market_type,
+        }
+        
+        if exchange_id == "binance":
+            options["defaultType"] = "future"
+        elif exchange_id == "bybit":
+            options["defaultType"] = "swap"
+        elif exchange_id == "okx":
+            options["defaultType"] = "swap"
+        elif exchange_id == "bitget":
+            options["defaultType"] = "swap"
+        
+        return options
+
+    def _to_exchange_symbol(self, exchange_id: str, exchange: Any, symbol: str) -> str:
+        """Convert standard BTC/USDT format to exchange-specific symbol."""
+        try:
+            market = exchange.market(symbol)
+            return market["id"]
+        except Exception:
+            if exchange_id == "bybit":
+                return symbol.replace("/", "")
+            elif exchange_id == "okx":
+                base = symbol.split("/")[0]
+                return f"{base}-USDT-SWAP"
+            elif exchange_id == "bitget":
+                return symbol.replace("/", "")
+            return symbol
+
     def _parse_item(
         self,
         exchange_id: str,
         item: dict[str, Any],
         exchange: Any,
     ) -> NormalizedFundingData | None:
-        raw_symbol = str(item.get("symbol") or "")
+        raw_symbol = str(item.get("symbol") or item.get("pair") or "")
         if not raw_symbol:
             return None
         try:
             market = exchange.market(raw_symbol)
             unified = str(market.get("symbol") or raw_symbol)
         except (KeyError, TypeError):
-            unified = raw_symbol.split(":")[0]
-        rate = float(item.get("fundingRate") or 0.0)
-        mark = float(item.get("markPrice") or item.get("indexPrice") or 0.0)
+            if ":" in raw_symbol:
+                unified = raw_symbol.split(":")[0].replace("-", "/") + "/USDT"
+            elif "-" in raw_symbol and "USDT" in raw_symbol:
+                base = raw_symbol.split("-")[0]
+                unified = f"{base}/USDT"
+            else:
+                unified = raw_symbol.replace("USDT", "/USDT").replace("-SWAP", "")
+        
+        rate = float(item.get("fundingRate") or item.get("funding_rate") or 0.0)
+        mark = float(item.get("markPrice") or item.get("mark_price") or item.get("indexPrice") or 0.0)
         if mark <= 0:
             return None
         
-        funding_interval = item.get("fundingInterval", 480)
-        if funding_interval <= 24:
+        funding_interval = item.get("fundingInterval", item.get("funding_interval", 480))
+        if isinstance(funding_interval, (int, float)) and funding_interval > 0 and funding_interval <= 24:
             funding_interval = funding_interval * 60
         
-        next_funding_ts = item.get("nextFundingTime")
+        next_funding_ts = item.get("nextFundingTime") or item.get("next_funding_time")
         next_funding_time = None
         if next_funding_ts:
             try:
