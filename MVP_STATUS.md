@@ -13,12 +13,16 @@
 - **CODE_RULES.md** - добавлены правила MVP и спецификации API бирж
 - **Циклический импорт** - перемещён DEFAULT_SYMBOLS в models.py
 - **CCXT fetch** - exchange-specific options, symbol conversion для futures
+- **Дубликат OKX** в config/exchanges.yaml удалён
+- **BitMart id** исправлен (был `bitget`, стал `bitmart`)
+- **Select элементы** в UI - изменены на простые строки вместо объектов
 
 ### ✅ Реализовано
 - Поддержка 3-х полей API для OKX/BitGet (key, secret, passphrase)
 - Поддержка 2-х полей API для Binance/Bybit (key, secret)
 - Все 68 тестов проходят
 - CCXT исправлен для работы с futures (Binance, Bybit, OKX, BitGet)
+- UI CONNECTIONS с редактированием бирж (4 вкладки)
 
 ### ⚠️ Известные проблемы
 - **Network access заблокирован** - API бирж недоступны из текущей сети (firewall/proxy)
