@@ -1,0 +1,206 @@
+"""Direct REST fetcher using requests library (like OsEngine RestSharp)."""
+
+from __future__ import annotations
+
+import requests
+import hmac
+import hashlib
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+from src.data.exceptions import DataSourceError
+from src.data.models import DataSourceKind, NormalizedFundingData, ExchangeConfig
+
+
+class RequestsFetcher:
+    """REST fetcher using requests library with direct API calls."""
+
+    def __init__(self, exchange_config: ExchangeConfig) -> None:
+        self._config = exchange_config
+        self._session = requests.Session()
+        self._session.headers.update({
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+        })
+
+    @property
+    def source_kind(self) -> DataSourceKind:
+        return DataSourceKind.REST
+
+    def fetch(
+        self,
+        exchange_id: str,
+        symbols: list[str],
+    ) -> list[NormalizedFundingData]:
+        """Fetch funding rates using direct REST calls."""
+        if exchange_id == "binance":
+            return self._fetch_binance(symbols)
+        elif exchange_id == "bybit":
+            return self._fetch_bybit(symbols)
+        elif exchange_id == "okx":
+            return self._fetch_okx(symbols)
+        else:
+            raise DataSourceError(f"Unsupported exchange: {exchange_id}")
+
+    def _fetch_binance(self, symbols: list[str]) -> list[NormalizedFundingData]:
+        """Fetch funding rates from Binance Futures API."""
+        base_url = "https://fapi.binance.com"
+        rows: list[NormalizedFundingData] = []
+
+        for symbol in symbols:
+            try:
+                # Convert symbol format: BTC/USDT -> BTCUSDT
+                market_symbol = symbol.replace("/", "")
+
+                # Fetch funding rate
+                response = self._session.get(
+                    f"{base_url}/fapi/v1/premiumIndex",
+                    params={"symbol": market_symbol},
+                    timeout=10
+                )
+
+                if response.status_code != 200:
+                    raise DataSourceError(f"Binance API error: {response.status_code} - {response.text}")
+
+                data = response.json()
+
+                row = NormalizedFundingData(
+                    exchange_id="binance",
+                    symbol=symbol,
+                    funding_rate=float(data.get("lastFundingRate", 0)),
+                    mark_price=float(data.get("markPrice", 0)),
+                    source=self.source_kind,
+                    funding_interval_minutes=480,  # 8 hours for Binance
+                    next_funding_time=self._parse_next_funding_time(data),
+                )
+                rows.append(row)
+
+            except Exception as e:
+                raise DataSourceError(f"Failed to fetch {symbol} from Binance: {e}")
+
+        return rows
+
+    def _fetch_bybit(self, symbols: list[str]) -> list[NormalizedFundingData]:
+        """Fetch funding rates from Bybit API."""
+        base_url = "https://api.bybit.com"
+        rows: list[NormalizedFundingData] = []
+
+        for symbol in symbols:
+            try:
+                # Convert symbol format: BTC/USDT -> BTCUSDT
+                market_symbol = symbol.replace("/", "")
+
+                # Fetch funding rate - use unified API
+                response = self._session.get(
+                    f"{base_url}/v5/market/tickers",
+                    params={"category": "linear", "symbol": market_symbol},
+                    timeout=10
+                )
+
+                if response.status_code != 200:
+                    raise DataSourceError(f"Bybit API error: {response.status_code} - {response.text}")
+
+                data = response.json()
+
+                if data.get("retCode") != 0:
+                    raise DataSourceError(f"Bybit error: {data.get('retMsg')}")
+
+                result = data.get("result", {}).get("list", [{}])[0]
+
+                row = NormalizedFundingData(
+                    exchange_id="bybit",
+                    symbol=symbol,
+                    funding_rate=float(result.get("fundingRate", 0)),
+                    mark_price=float(result.get("indexPrice", 0)),
+                    source=self.source_kind,
+                    funding_interval_minutes=480,  # 8 hours for Bybit
+                    next_funding_time=None,
+                )
+                rows.append(row)
+
+            except Exception as e:
+                raise DataSourceError(f"Failed to fetch {symbol} from Bybit: {e}")
+
+        return rows
+
+    def _fetch_okx(self, symbols: list[str]) -> list[NormalizedFundingData]:
+        """Fetch funding rates from OKX API."""
+        base_url = "https://www.okx.com"
+        rows: list[NormalizedFundingData] = []
+
+        for symbol in symbols:
+            try:
+                # Convert symbol format: BTC/USDT -> BTC-USDT-SWAP
+                base = symbol.split("/")[0]
+                market_symbol = f"{base}-USDT-SWAP"
+
+                # Fetch funding rate history
+                response = self._session.get(
+                    f"{base_url}/api/v5/public/funding-rate",
+                    params={"instId": market_symbol},
+                    timeout=10
+                )
+
+                if response.status_code != 200:
+                    raise DataSourceError(f"OKX API error: {response.status_code} - {response.text}")
+
+                data = response.json()
+
+                if data.get("code") != "0":
+                    raise DataSourceError(f"OKX error: {data.get('msg')}")
+
+                result = data.get("data", [{}])[0]
+
+                # Also fetch mark price from tickers
+                tickers_response = self._session.get(
+                    f"{base_url}/api/v5/market/tickers",
+                    params={"instType": "SWAP", "instId": market_symbol},
+                    timeout=10
+                )
+                
+                mark_price = 0
+                if tickers_response.status_code == 200:
+                    tickers_data = tickers_response.json()
+                    if tickers_data.get("code") == "0" and tickers_data.get("data"):
+                        mark_price = float(tickers_data["data"][0].get("last", 0))
+
+                row = NormalizedFundingData(
+                    exchange_id="okx",
+                    symbol=symbol,
+                    funding_rate=float(result.get("fundingRate", 0)),
+                    mark_price=mark_price,
+                    source=self.source_kind,
+                    funding_interval_minutes=480,  # 8 hours for OKX
+                    next_funding_time=None,
+                )
+                rows.append(row)
+
+            except Exception as e:
+                raise DataSourceError(f"Failed to fetch {symbol} from OKX: {e}")
+
+        return rows
+
+    def _parse_next_funding_time(self, data: dict[str, Any]) -> datetime | None:
+        """Parse next funding time from Binance response."""
+        next_funding_ts = data.get("nextFundingTime")
+        if next_funding_ts:
+            try:
+                return datetime.fromtimestamp(int(next_funding_ts) / 1000, tz=timezone.utc)
+            except (ValueError, TypeError):
+                pass
+        return None
+
+
+def fetch_funding_rates(exchange_id: str, symbols: list[str], config: ExchangeConfig | None = None) -> list[NormalizedFundingData]:
+    """Convenience function to fetch funding rates."""
+    if config is None:
+        config = ExchangeConfig(
+            id=exchange_id,
+            name=exchange_id.capitalize(),
+            enabled=True,
+            priority=["rest"],
+            default_commission=0.0005,
+        )
+
+    fetcher = RequestsFetcher(config)
+    return fetcher.fetch(exchange_id, symbols)

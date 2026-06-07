@@ -16,8 +16,8 @@ exchanges:
   - web
   default_commission: 0.0004
   commission: 0.0004
-  api_key: null
-  api_secret: null
+  api_key: W2DqwLxy3YQ8fKF2XZNOBeD7iWVbvo2wn6y3B7twpfOAL789cGvbMLWXMfzyZl8Y
+  api_secret: V4VBsJhv9D8ZW06pKKdVZRyx8hzEKsUeWwBaPSNY2J08Ph0tVZAjQuB3VOhYSckO
   api_passphrase: null
   api_url: null
   market_type: futures
@@ -39,8 +39,8 @@ exchanges:
   - web
   default_commission: 0.0006
   commission: 0.0006
-  api_key: null
-  api_secret: null
+  api_key: pCARKBUkGGdf59uWJR
+  api_secret: ZeAFeZ8kLvBo5G89botyP87FxXAnFpuj9VZT
   api_passphrase: null
   api_url: null
   market_type: futures
@@ -62,9 +62,9 @@ exchanges:
   - web
   default_commission: 0.0005
   commission: 0.0005
-  api_key: null
-  api_secret: null
-  api_passphrase: null
+  api_key: 666a9bf7-fc52-4400-b425-59cb29316b78
+  api_secret: 5AF4B16322B51946C11E9E0E7DB73ECC
+  api_passphrase: Gulnaz0304!
   api_url: null
   market_type: futures
   ws_dynamic: true
