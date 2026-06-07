@@ -75,9 +75,12 @@ class FallbackAdapter:
         else:
             self._fetchers = self._default_fetchers()
 
-        self._fetchers_by_kind = {fetcher.source_kind: fetcher for fetcher in self._fetchers}
-        if len(self._fetchers_by_kind) != len(self._fetchers):
-            raise ValueError("Duplicate fetcher kinds are not allowed")
+        # Build kind-to-fetcher mapping (for backward compatibility with tests)
+        # For multiple fetchers of same kind (APIRESTFetcher per exchange), we iterate through list
+        self._fetchers_by_kind = {}
+        for fetcher in self._fetchers:
+            if fetcher.source_kind not in self._fetchers_by_kind:
+                self._fetchers_by_kind[fetcher.source_kind] = fetcher
 
     @staticmethod
     def _build_fetchers_from_funcs(
@@ -104,12 +107,16 @@ class FallbackAdapter:
         symbols = raw.get("symbols") or DEFAULT_SYMBOLS
         
         # Create APIRESTFetcher for each exchange with API credentials
-        # This ensures private API is used when keys are configured
+        # Note: Multiple APIRESTFetcher instances with same source_kind are allowed
+        # The _iter_priority_fetchers method selects the correct one per exchange
         rest_fetchers = []
         for config in configs:
             rest_fetchers.append(APIRESTFetcher(config))
         
-        return cls(configs, symbols=symbols, fetchers=[*rest_fetchers, DefaultWSFetcher()])
+        # Build fetchers list: APIRESTFetchers + DefaultWSFetcher
+        all_fetchers = [*rest_fetchers, DefaultWSFetcher()]
+        
+        return cls(configs, symbols=symbols, fetchers=all_fetchers)
 
     def _build_fetchers_from_funcs(self, rest_fn, ws_fn, web_fn):
         """Convert old-style fetch functions to BaseFetcher instances."""
