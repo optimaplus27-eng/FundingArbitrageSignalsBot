@@ -112,6 +112,7 @@ Desktop.ini
 .git/config.local
 .portable_git/
 portable_git.zip
+portable_git/
 
 # ===========================================
 # 9. Build & Artifacts
