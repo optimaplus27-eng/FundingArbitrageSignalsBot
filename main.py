@@ -132,7 +132,7 @@ def main() -> None:
         reload=False,
         title="Funding Arbitrage Signals",
         show=True,
-        storage_secret="cache_buster_v2",
+        storage_secret="cache_buster_v3",
     )
 
 

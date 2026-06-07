@@ -418,7 +418,7 @@ class SettingsUI:
             ui.label("Add Exchange").classes("text-h6 q-mb-md")
 
             self._add_exchange_select = ui.select(
-                options=['binance', 'bybit', 'okx', 'gate', 'kucoin', 'huobi', 'bitget'],
+                options=['binance', 'bybit', 'okx'],
                 label="Select Exchange"
             ).classes("w-full q-mb-md")
 
