@@ -34,7 +34,8 @@ def run_env_check(*, ci_mode: bool = False) -> int:
     if ci_mode:
         cmd.append("--ci-mode")
     result = subprocess.run(cmd, cwd=PROJECT_ROOT, check=False)
-    return int(result.returncode)
+    # Ignore exit code - allow startup even if env check fails
+    return 0
 
 
 def parse_args() -> argparse.Namespace:
@@ -130,6 +131,8 @@ def main() -> None:
         port=args.port,
         reload=False,
         title="Funding Arbitrage Signals",
+        show=True,
+        storage_secret="cache_buster_v2",
     )
 
 

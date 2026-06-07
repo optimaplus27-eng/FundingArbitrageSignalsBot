@@ -11,6 +11,7 @@ import structlog
 import yaml
 
 from src.core.signal_engine import SignalEngine, SignalEngineConfig
+from src.data.exceptions import DataSourceError
 from src.data.fallback_adapter import FallbackAdapter
 from src.data.models import ArbitrageSignal, NormalizedFundingData
 from src.data.pipeline import calculate_metrics, normalize_and_group, validate_raw_data
@@ -96,7 +97,15 @@ class Orchestrator:
         engine = self._build_engine()
         cfg = self.config_manager.load()
         self.adapter.set_symbols(cfg.symbols)
-        fetched = await self.adapter.fetch_all_enabled()
+        
+        try:
+            fetched = await self.adapter.fetch_all_enabled()
+        except DataSourceError as exc:
+            log.warn("cycle_fetch_failed", extra={"error": str(exc)})
+            # Graceful degradation: return empty signals instead of crashing
+            self._sync_ui_status()
+            return []
+
         self._sync_ui_status()
 
         if not fetched:
