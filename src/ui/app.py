@@ -572,12 +572,19 @@ class SettingsUI:
         from src.data.models import ExchangeConfig
         new_ex = ExchangeConfig(
             id=exchange_id,
-            name=exchange_id.capitalize(),
+            name=exchange_id.capitalize() + " Futures",
             enabled=True,
             priority=["rest", "websocket", "web"],
+            default_commission=0.0005,
+            commission=None,
+            ws_dynamic=True,
             ws_concurrency=10,
-            ws_timeout=10.0,
-            ws_retries=3,
+            ws_max_concurrency=20,
+            ws_timeout=5.0,
+            ws_retries=2,
+            ws_backoff_base=0.5,
+            ws_scale_up_threshold=0.05,
+            ws_scale_down_idle=5.0,
             market_type="futures",
             symbol_format="/USDT",
         )
