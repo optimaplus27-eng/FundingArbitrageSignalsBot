@@ -1188,7 +1188,7 @@ class SettingsUI:
     async def _save_connections(self) -> None:
         """Save connection settings."""
         try:
-            self.manager.save()
+            self.manager.save(self.state.config)
             ui.notify("Connection settings saved to config/exchanges.yaml", type="positive")
         except Exception as exc:
             logger.exception("Save connections failed")
