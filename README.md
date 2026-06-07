@@ -22,6 +22,17 @@ pytest tests/ -q
 pytest tests/integration/test_arbitrage_demo.py -v -s
 ```
 
+### Project Rules
+
+**Port Configuration:**
+- **Default UI port: 8080** (configured in `main.py`)
+- Always use `python main.py --port 8080` or just `python main.py`
+- Do NOT change ports across the codebase
+- Dockerfile exposes port 8080
+
+**UI Access:**
+- Open http://localhost:8080 in browser
+
 ### Web UI: Symbols Tab
 
 Добавляйте монеты просто указав тикер (без `/USDT`):

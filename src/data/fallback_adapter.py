@@ -19,6 +19,7 @@ from src.data.fetchers import (
     DefaultWSFetcher,
 )
 from src.data.models import DataSourceKind, ExchangeConfig, NormalizedFundingData, DEFAULT_SYMBOLS
+from src.data.requests_fetcher import RequestsFetcher
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +102,25 @@ class FallbackAdapter:
         items = raw.get("exchanges", [])
         configs = [ExchangeConfig.model_validate(item) for item in items]
         symbols = raw.get("symbols") or DEFAULT_SYMBOLS
-        return cls(configs, symbols=symbols)
+        
+        # Create APIRESTFetcher for each exchange with API credentials
+        # This ensures private API is used when keys are configured
+        rest_fetchers = []
+        for config in configs:
+            rest_fetchers.append(APIRESTFetcher(config))
+        
+        return cls(configs, symbols=symbols, fetchers=[*rest_fetchers, DefaultWSFetcher()])
+
+    def _build_fetchers_from_funcs(self, rest_fn, ws_fn, web_fn):
+        """Convert old-style fetch functions to BaseFetcher instances."""
+        result = []
+        if rest_fn:
+            result.append(CustomFetcher(rest_fn, DataSourceKind.REST, is_per_symbol=True))
+        if ws_fn:
+            result.append(CustomFetcher(ws_fn, DataSourceKind.WEBSOCKET, is_per_symbol=True))
+        if web_fn:
+            result.append(CustomFetcher(web_fn, DataSourceKind.WEB, is_per_symbol=True))
+        return result if result else [DefaultRESTFetcher(), DefaultWSFetcher()]
 
     def _iter_priority_fetchers(self, config: ExchangeConfig) -> list[BaseFetcher]:
         result: list[BaseFetcher] = []
@@ -109,18 +128,24 @@ class FallbackAdapter:
             if kind not in self._fetchers_by_kind:
                 continue
             
-            # For REST fetcher, always use DefaultRESTFetcher with market_type
-            # Private API is not needed for fetchFundingRates (public endpoint)
+            # For REST fetcher: check for custom fetcher first (for tests), then APIRESTFetcher
             if kind == DataSourceKind.REST:
-                # Check if we have a custom REST fetcher (for tests)
                 custom_fetcher = self._fetchers_by_kind.get(kind)
                 if isinstance(custom_fetcher, CustomFetcher):
                     # Use custom fetcher for tests
                     result.append(custom_fetcher)
                 else:
-                    # Use public fetcher with market type (futures/swap)
-                    market_type = getattr(config, 'market_type', 'futures')
-                    result.append(DefaultRESTFetcher(market_type=market_type))
+                    # Find matching APIRESTFetcher for this exchange
+                    for fetcher in self._fetchers:
+                        if isinstance(fetcher, APIRESTFetcher):
+                            # Check if this fetcher is for the current exchange
+                            if getattr(fetcher, '_config', None) and fetcher._config.id == config.id:
+                                result.append(fetcher)
+                                break
+                    else:
+                        # Fallback to DefaultRESTFetcher if no APIRESTFetcher found
+                        market_type = getattr(config, 'market_type', 'futures')
+                        result.append(DefaultRESTFetcher(market_type=market_type))
                 continue
 
             # For WebSocket fetcher, create per-exchange configured instance

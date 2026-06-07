@@ -139,11 +139,9 @@ ROADMAP.md          ← Phases 0-5 с effort estimates
 
 ### Option 1: Web UI (Recommended)
 ```bash
-python main.py --port 8081
-# Open http://localhost:8081
+python main.py --port 8080
+# Open http://localhost:8080
 # Вкладка Settings: tune parameters
-# Вкладка Symbols: add/remove монеты
-# Вкладка HOME: демо сигналы arbitrage
 ```
 
 ### Option 2: CLI - один цикл
