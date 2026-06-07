@@ -557,6 +557,8 @@ class SettingsUI:
     def _add_exchange(self) -> None:
         """Add new exchange."""
         exchange_id = self._add_exchange_select.value
+        logger.info(f"Add exchange clicked, selected={exchange_id}, type={type(exchange_id)}")
+        
         if not exchange_id:
             ui.notify("Please select an exchange", type="warning")
             return
@@ -580,6 +582,12 @@ class SettingsUI:
             symbol_format="/USDT",
         )
         self.state.config.exchanges.append(new_ex)
+        
+        # Save to persist
+        try:
+            self.manager.save(self.state.config)
+        except Exception as e:
+            logger.exception("Failed to save after adding exchange")
         
         self._add_dialog.close()
         self._render_connections_table()
