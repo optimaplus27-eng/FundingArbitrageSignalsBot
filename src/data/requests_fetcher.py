@@ -151,18 +151,19 @@ class RequestsFetcher:
 
                 result = data.get("data", [{}])[0]
 
-                # Also fetch mark price from tickers
-                tickers_response = self._session.get(
-                    f"{base_url}/api/v5/market/tickers",
-                    params={"instType": "SWAP", "instId": market_symbol},
+                # Fetch mark price from index-tickers endpoint (returns idxPx ~62k for BTC)
+                mark_response = self._session.get(
+                    f"{base_url}/api/v5/market/index-tickers",
+                    params={"instId": base + "-USDT"},
                     timeout=10
                 )
                 
                 mark_price = 0
-                if tickers_response.status_code == 200:
-                    tickers_data = tickers_response.json()
-                    if tickers_data.get("code") == "0" and tickers_data.get("data"):
-                        mark_price = float(tickers_data["data"][0].get("last", 0))
+                if mark_response.status_code == 200:
+                    mark_data = mark_response.json()
+                    if mark_data.get("code") == "0" and mark_data.get("data"):
+                        # Use idxPx (index price) as mark price
+                        mark_price = float(mark_data["data"][0].get("idxPx", 0))
 
                 row = NormalizedFundingData(
                     exchange_id="okx",
