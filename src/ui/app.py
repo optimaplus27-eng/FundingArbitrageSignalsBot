@@ -82,6 +82,7 @@ class SettingsUI:
             home_tab = ui.tab("Home")
             connections_tab = ui.tab("Connections")
             symbols_tab = ui.tab("Symbols")
+            notifications_tab = ui.tab("Notifications")
             metrics_tab = ui.tab("Metrics")
         with ui.tab_panels(tabs, value=home_tab).classes("w-full"):
             with ui.tab_panel(home_tab):
@@ -90,6 +91,8 @@ class SettingsUI:
                 self._build_connections_panel()
             with ui.tab_panel(symbols_tab):
                 self._build_symbols_panel()
+            with ui.tab_panel(notifications_tab):
+                self._build_notifications_panel()
             with ui.tab_panel(metrics_tab):
                 self._build_metrics_panel()
 
@@ -1115,6 +1118,94 @@ class SettingsUI:
                 "➕ Добавить",
                 on_click=self._add_symbol,
             ).props("color=positive")
+
+    def _build_notifications_panel(self) -> None:
+        """Notifications tab: Telegram and Email configuration."""
+        ui.label("🔔 Настройка уведомлений").classes("text-h5 q-mb-md")
+        
+        # Telegram settings
+        with ui.card().classes("w-full q-mb-md"):
+            with ui.row().classes("items-center w-full gap-4"):
+                ui.icon("telegram", size="lg", color="primary")
+                ui.label("Telegram Notifications").classes("text-h6")
+            
+            ui.separator()
+            
+            # Telegram enabled checkbox
+            telegram_enabled = self._get_notification_setting("telegram", "enabled")
+            self._telegram_enabled_checkbox = ui.checkbox(
+                "Enable Telegram notifications",
+                value=telegram_enabled
+            ).classes("q-mb-md")
+            self._telegram_enabled_checkbox.on("update:model-value", self._save_notification_settings)
+            
+            # Telegram info
+            with ui.row().classes("items-center gap-2 text-caption text-grey"):
+                ui.icon("info", size="sm")
+                ui.label("Get bot token from @BotFather and chat ID from @userinfobot").classes("")
+        
+        # Email settings
+        with ui.card().classes("w-full"):
+            with ui.row().classes("items-center w-full gap-4"):
+                ui.icon("email", size="lg", color="secondary")
+                ui.label("Email Notifications").classes("text-h6")
+            
+            ui.separator()
+            
+            # Email enabled checkbox
+            email_enabled = self._get_notification_setting("email", "enabled")
+            self._email_enabled_checkbox = ui.checkbox(
+                "Enable Email notifications",
+                value=email_enabled
+            ).classes("q-mb-md")
+            self._email_enabled_checkbox.on("update:model-value", self._save_notification_settings)
+            
+            # Email info
+            with ui.row().classes("items-center gap-2 text-caption text-grey"):
+                ui.icon("info", size="sm")
+                ui.label("Configure SMTP settings in config/alerts.yaml").classes("")
+
+    def _get_notification_setting(self, channel: str, key: str) -> bool:
+        """Get notification setting from config."""
+        try:
+            cfg = self.manager.load()
+            notifications = getattr(cfg, 'notifications', {})
+            channel_cfg = notifications.get(channel, {})
+            return channel_cfg.get(key, False)
+        except Exception:
+            return False
+
+    def _save_notification_settings(self, e=None) -> None:
+        """Save notification settings to config."""
+        try:
+            cfg = self.manager.load()
+            if not hasattr(cfg, 'notifications') or cfg.notifications is None:
+                cfg.notifications = {}
+            
+            # Save Telegram settings
+            cfg.notifications['telegram'] = {
+                'enabled': self._telegram_enabled_checkbox.value if hasattr(self, '_telegram_enabled_checkbox') else False,
+                'bot_token': cfg.notifications.get('telegram', {}).get('bot_token', ''),
+                'chat_id': cfg.notifications.get('telegram', {}).get('chat_id', ''),
+                'max_signals_per_message': cfg.notifications.get('telegram', {}).get('max_signals_per_message', 5),
+            }
+            
+            # Save Email settings
+            cfg.notifications['email'] = {
+                'enabled': self._email_enabled_checkbox.value if hasattr(self, '_email_enabled_checkbox') else False,
+                'smtp_server': cfg.notifications.get('email', {}).get('smtp_server', 'smtp.gmail.com'),
+                'smtp_port': cfg.notifications.get('email', {}).get('smtp_port', 587),
+                'sender_email': cfg.notifications.get('email', {}).get('sender_email', ''),
+                'sender_password': cfg.notifications.get('email', {}).get('sender_password', ''),
+                'recipient_email': cfg.notifications.get('email', {}).get('recipient_email', ''),
+                'subject_prefix': cfg.notifications.get('email', {}).get('subject_prefix', '[Funding Arbitrage]'),
+            }
+            
+            self.manager.save(cfg)
+            ui.notify("Notification settings saved", type="positive")
+        except Exception as exc:
+            logger.error(f"Failed to save notification settings: {exc}")
+            ui.notify(f"Failed to save settings: {exc}", type="negative")
 
     def _build_metrics_panel(self) -> None:
         ui.label("📈 Метрики и диагностика").classes("text-h5 q-mb-md")

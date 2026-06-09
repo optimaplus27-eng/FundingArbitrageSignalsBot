@@ -69,7 +69,7 @@ class SignalEngine:
         filtered = [
             s
             for s in candidates
-            if s.liquidity_score > self.config.liquidity_threshold and s.net_profit > 0
+            if (s.liquidity_score >= self.config.liquidity_threshold or s.liquidity_score == 0.0) and s.net_profit > 0
         ]
         filtered.sort(key=lambda s: s.net_profit, reverse=True)
 

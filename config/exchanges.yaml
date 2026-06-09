@@ -1,11 +1,26 @@
 trade_amount_per_leg: 10000.0
-liquidity_threshold: 0.1
+liquidity_threshold: 0.01
 symbols:
 - BTC/USDT
 - ETH/USDT
 - SOL/USDT
 - XRP/USDT
 - DOGE/USDT
+- MBOX/USDT
+- HOME/USDT
+- MOVE/USDT
+- PORTAL/USDT
+- H/USDT
+- FIDA/USDT
+- IWM/USDT
+- ESPORTS/USDT
+- SKHYNIX/USDT
+- BEAT/USDT
+- 4/USDT
+- AERGO/USDT
+- GWEI/USDT
+- EVAA/USDT
+- BTW/USDT
 exchanges:
 - id: binance
   name: Binance
@@ -14,8 +29,8 @@ exchanges:
   - rest
   - websocket
   - web
-  default_commission: 0.0004
-  commission: 0.0004
+  default_commission: 0.0001
+  commission: 0.0001
   api_key: W2DqwLxy3YQ8fKF2XZNOBeD7iWVbvo2wn6y3B7twpfOAL789cGvbMLWXMfzyZl8Y
   api_secret: V4VBsJhv9D8ZW06pKKdVZRyx8hzEKsUeWwBaPSNY2J08Ph0tVZAjQuB3VOhYSckO
   api_passphrase: null
@@ -37,8 +52,8 @@ exchanges:
   - rest
   - websocket
   - web
-  default_commission: 0.0006
-  commission: 0.0006
+  default_commission: 0.0001
+  commission: 0.0001
   api_key: pCARKBUkGGdf59uWJR
   api_secret: ZeAFeZ8kLvBo5G89botyP87FxXAnFpuj9VZT
   api_passphrase: null
@@ -60,8 +75,8 @@ exchanges:
   - rest
   - websocket
   - web
-  default_commission: 0.0005
-  commission: 0.0005
+  default_commission: 0.0001
+  commission: 0.0001
   api_key: 666a9bf7-fc52-4400-b425-59cb29316b78
   api_secret: 5AF4B16322B51946C11E9E0E7DB73ECC
   api_passphrase: Gulnaz0304!
@@ -76,3 +91,19 @@ exchanges:
   ws_scale_up_threshold: 0.05
   ws_scale_down_idle: 5.0
   symbol_format: -USDT
+
+# Notifications settings
+notifications:
+  telegram:
+    enabled: false
+    bot_token: 8900568760:AAGtIgFJICL0fCoe-y0b5Ou608PWXZUIh38
+    chat_id: 8037233474
+    max_signals_per_message: 5
+  email:
+    enabled: false
+    smtp_server: smtp.gmail.com
+    smtp_port: 587
+    sender_email: ""
+    sender_password: ""
+    recipient_email: ""
+    subject_prefix: "[Funding Arbitrage]"
