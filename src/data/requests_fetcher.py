@@ -87,11 +87,23 @@ class RequestsFetcher:
         import logging
         logger = logging.getLogger(__name__)
 
-        # Bybit requires symbol format: BTCUSDT (no slash)
+        # Bybit symbol aliases: maps internal names to Bybit format
+        # Some coins have different ticker formats on Bybit
+        bybit_aliases = {
+            "POLYGON": "POLYGON",  # MATIC renamed to POLYGON
+            "1000PEPE": "1000PEPE",  # Leveraged token format (if supported)
+            "1000SHIB": "1000SHIB",  # Leveraged token format (if supported)
+            "1000SATS": "1000SATS",
+            "1000DOGE": "1000DOGE",
+        }
+
         for symbol in symbols:
             try:
                 # Convert symbol format: BTC/USDT -> BTCUSDT
-                bybit_symbol = symbol.replace("/", "").replace("MATIC", "POLYGON")
+                base = symbol.replace("/", "")
+                
+                # Apply alias mapping if needed
+                bybit_symbol = bybit_aliases.get(base, base)
 
                 response = self._session.get(
                     f"{base_url}/v5/market/tickers",
