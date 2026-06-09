@@ -725,8 +725,8 @@ class SettingsUI:
                 ui.notify("No profitable arbitrage opportunities (real data), showing demo", type="info")
                 all_signals = self._generate_realistic_signals(df_metrics)
             
-            # Filter signals: show only if next funding is within 1 hour on any exchange
-            filtered_signals = self._filter_by_next_funding(all_signals, hours=1)
+            # Use all signals (no time-based filtering)
+            filtered_signals = all_signals
             
             # Convert to table rows
             self._home_data = [
@@ -748,8 +748,7 @@ class SettingsUI:
             self._update_home_table(self._home_data)
             self._update_summary_cards(filtered_signals)
             
-            filter_info = f"Showing {len(filtered_signals)} of {len(all_signals)} signals (next funding within 1h)"
-            ui.notify(filter_info, type="info" if filtered_signals else "warning")
+            ui.notify(f"Showing {len(filtered_signals)} arbitrage signals", type="info" if filtered_signals else "warning")
 
         except Exception as exc:
             logger.warning("home_refresh_failed", extra={"error": str(exc)})
