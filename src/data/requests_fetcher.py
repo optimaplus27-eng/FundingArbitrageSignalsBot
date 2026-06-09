@@ -124,14 +124,35 @@ class RequestsFetcher:
         return rows
 
     def _fetch_okx(self, symbols: list[str]) -> list[NormalizedFundingData]:
-        """Fetch funding rates from OKX API."""
+        """Fetch funding rates from OKX API.
+        
+        Note: OKX only supports BTC/ETH in futures. Other symbols will be skipped.
+        Returns empty list if no supported symbols found.
+        """
         base_url = "https://www.okx.com"
         rows: list[NormalizedFundingData] = []
+        import logging
+        logger = logging.getLogger(__name__)
 
+        # OKX only supports BTC and ETH in futures
+        okx_supported = {"BTC", "ETH"}
+        
+        # Check if any supported symbols are in the request
+        has_supported = any(symbol.split("/")[0] in okx_supported for symbol in symbols)
+        if not has_supported:
+            # No supported symbols - return empty list silently
+            return []
+        
         for symbol in symbols:
             try:
-                # Convert symbol format: BTC/USDT -> BTC-USDT-SWAP
                 base = symbol.split("/")[0]
+                
+                # Skip unsupported symbols
+                if base not in okx_supported:
+                    logger.debug(f"OKX does not support {symbol} (only BTC/ETH)")
+                    continue
+
+                # Convert symbol format: BTC/USDT -> BTC-USDT-SWAP
                 market_symbol = f"{base}-USDT-SWAP"
 
                 # Fetch funding rate history
@@ -140,16 +161,21 @@ class RequestsFetcher:
                     params={"instId": market_symbol},
                     timeout=10
                 )
-
+                
                 if response.status_code != 200:
-                    raise DataSourceError(f"OKX API error: {response.status_code} - {response.text}")
+                    logger.warning(f"OKX API error for {symbol}: {response.status_code}")
+                    continue
 
                 data = response.json()
 
                 if data.get("code") != "0":
-                    raise DataSourceError(f"OKX error: {data.get('msg')}")
+                    logger.warning(f"OKX error for {symbol}: {data.get('msg')}")
+                    continue
 
                 result = data.get("data", [{}])[0]
+                if not result:
+                    logger.warning(f"OKX no data for {symbol}")
+                    continue
 
                 # Fetch mark price from index-tickers endpoint (returns idxPx ~62k for BTC)
                 mark_response = self._session.get(
@@ -177,7 +203,8 @@ class RequestsFetcher:
                 rows.append(row)
 
             except Exception as e:
-                raise DataSourceError(f"Failed to fetch {symbol} from OKX: {e}")
+                logger.warning(f"Failed to fetch {symbol} from OKX: {e}")
+                continue
 
         return rows
 

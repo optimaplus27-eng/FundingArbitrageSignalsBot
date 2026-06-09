@@ -70,11 +70,9 @@ exchanges:
   symbol_format: USDT
 - id: okx
   name: OKX
-  enabled: true
+  enabled: false
   priority:
   - rest
-  - websocket
-  - web
   default_commission: 0.0001
   commission: 0.0001
   api_key: 666a9bf7-fc52-4400-b425-59cb29316b78
@@ -82,7 +80,7 @@ exchanges:
   api_passphrase: Gulnaz0304!
   api_url: null
   market_type: futures
-  ws_dynamic: true
+  ws_dynamic: false
   ws_concurrency: 10
   ws_max_concurrency: 20
   ws_timeout: 5.0
@@ -90,12 +88,12 @@ exchanges:
   ws_backoff_base: 0.5
   ws_scale_up_threshold: 0.05
   ws_scale_down_idle: 5.0
-  symbol_format: -USDT
+  symbol_format: -USDT-SWAP
 
 # Notifications settings
 notifications:
   telegram:
-    enabled: false
+    enabled: true
     bot_token: 8900568760:AAGtIgFJICL0fCoe-y0b5Ou608PWXZUIh38
     chat_id: 8037233474
     max_signals_per_message: 5
