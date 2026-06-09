@@ -21,6 +21,14 @@ symbols:
 - GWEI/USDT
 - EVAA/USDT
 - BTW/USDT
+- ARIA/USDT
+- CELO/USDT
+- CHZ/USDT
+- GUN/USDT
+- LITE/USDT
+- MRVL/USDT
+- PHAROS/USDT
+- QCOM/USDT
 exchanges:
 - id: binance
   name: Binance
@@ -89,8 +97,6 @@ exchanges:
   ws_scale_up_threshold: 0.05
   ws_scale_down_idle: 5.0
   symbol_format: -USDT-SWAP
-
-# Notifications settings
 notifications:
   telegram:
     enabled: true
@@ -101,7 +107,7 @@ notifications:
     enabled: false
     smtp_server: smtp.gmail.com
     smtp_port: 587
-    sender_email: ""
-    sender_password: ""
-    recipient_email: ""
-    subject_prefix: "[Funding Arbitrage]"
+    sender_email: ''
+    sender_password: ''
+    recipient_email: ''
+    subject_prefix: '[Funding Arbitrage]'

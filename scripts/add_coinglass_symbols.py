@@ -1,11 +1,9 @@
-"""CoinGlass scraper for top arbitrage opportunities."""
+"""CoinGlass scraper for top arbitrage opportunities by PNL."""
 
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -16,181 +14,234 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass
-class CoinGlassSignal:
-    """Signal from CoinGlass arbitrage list."""
+class ArbitrageOpportunity:
+    """Arbitrage opportunity with PNL data."""
     symbol: str
-    apr: float
-    net_funding_rate: float
-    spread_rate: float
-    open_interest: float
+    pnl_usd: float
+    pnl_pct: float
+    spread: float
+    long_exchange: str
+    short_exchange: str
 
 
-def parse_coinglass_arbitrage(top_n: int = 10) -> list[CoinGlassSignal]:
+def get_funding_rates_from_exchanges(
+    symbols: list[str],
+    enabled_exchanges: list[str]
+) -> dict[str, dict[str, float]]:
     """
-    Parse CoinGlass funding rate arbitrage list.
-    
-    Note: CoinGlass page uses JavaScript rendering. We'll try to find 
-    public API or use alternative method.
-    
-    For now, returns empty list - needs actual API endpoint discovery.
-    """
-    # TODO: Implement actual parsing when API endpoint is discovered
-    # Alternative: Use manual whitelist or exchange APIs
-    
-    # For MVP, we'll use a predefined list of popular coins
-    # that are likely to have good arbitrage opportunities
-    popular_symbols = [
-        "BTC", "ETH", "SOL", "XRP", "DOGE", "ADA", "AVAX", 
-        "DOT", "LINK", "MATIC", "UNI", "ATOM", "LTC", "BCH"
-    ]
-    
-    signals = []
-    for symbol in popular_symbols[:top_n]:
-        signals.append(CoinGlassSignal(
-            symbol=f"{symbol}/USDT",
-            apr=0.0,  # Placeholder
-            net_funding_rate=0.0,
-            spread_rate=0.0,
-            open_interest=0.0
-        ))
-    
-    return signals
-
-
-def get_supported_symbols_by_exchange() -> dict[str, set[str]]:
-    """
-    Get list of supported symbols per exchange from their APIs.
+    Get funding rates for symbols from enabled exchanges.
     
     Returns:
-        Dict mapping exchange_id to set of supported symbols (e.g., {"BTC/USDT", "ETH/USDT"})
+        Dict: {symbol: {exchange_id: funding_rate}}
     """
-    supported = {
-        "binance": set(),
-        "bybit": set(),
-        "okx": set()
-    }
+    funding_data: dict[str, dict[str, float]] = {symbol: {} for symbol in symbols}
     
-    # Fetch OKX supported symbols
-    try:
-        response = requests.get(
-            "https://www.okx.com/api/v5/public/instruments?instType=SWAP",
-            timeout=10
-        )
-        if response.status_code == 200:
-            data = response.json()
-            if data.get("code") == "0":
-                for inst in data.get("data", []):
-                    inst_id = inst.get("instId", "")
-                    # Filter for USDT perpetual swaps
-                    if inst_id.endswith("-USDT-SWAP"):
-                        base = inst_id.replace("-USDT-SWAP", "")
-                        supported["okx"].add(f"{base}/USDT")
-                logger.info(f"OKX: {len(supported['okx'])} USDT swaps found")
-    except Exception as e:
-        logger.warning(f"Failed to fetch OKX instruments: {e}")
+    # Fetch from Binance
+    if "binance" in enabled_exchanges:
+        try:
+            response = requests.get(
+                "https://fapi.binance.com/fapi/v1/premiumIndex",
+                timeout=10
+            )
+            if response.status_code == 200:
+                data = response.json()
+                for item in data:
+                    symbol_raw = item.get("symbol", "")
+                    # Convert BTCUSDT -> BTC/USDT
+                    if symbol_raw.endswith("USDT"):
+                        symbol_normalized = f"{symbol_raw.replace('USDT', '')}/USDT"
+                        if symbol_normalized in funding_data:
+                            funding_data[symbol_normalized]["binance"] = float(item.get("lastFundingRate", 0))
+                logger.info(f"Binance: fetched {len(funding_data)} symbols")
+        except Exception as e:
+            logger.warning(f"Failed to fetch Binance funding rates: {e}")
     
-    # Fetch Binance supported symbols
-    try:
-        response = requests.get(
-            "https://fapi.binance.com/fapi/v1/exchangeInfo",
-            timeout=10
-        )
-        if response.status_code == 200:
-            data = response.json()
-            for symbol_info in data.get("symbols", []):
-                symbol = symbol_info.get("symbol", "")
-                if symbol.endswith("USDT") and symbol_info.get("status") == "TRADING":
-                    # Format like BTCUSDT -> BTC/USDT
-                    base = symbol.replace("USDT", "")
-                    supported["binance"].add(f"{base}/USDT")
-            logger.info(f"Binance: {len(supported['binance'])} symbols found")
-    except Exception as e:
-        logger.warning(f"Failed to fetch Binance exchange info: {e}")
+    # Fetch from Bybit
+    if "bybit" in enabled_exchanges:
+        try:
+            response = requests.get(
+                "https://api.bybit.com/v5/market/tickers?category=linear",
+                timeout=10
+            )
+            if response.status_code == 200:
+                data = response.json()
+                if data.get("retCode") == 0:
+                    for item in data.get("result", {}).get("list", []):
+                        symbol_raw = item.get("symbol", "")
+                        if symbol_raw.endswith("USDT"):
+                            symbol_normalized = f"{symbol_raw.replace('USDT', '')}/USDT"
+                            if symbol_normalized in funding_data:
+                                funding_data[symbol_normalized]["bybit"] = float(item.get("fundingRate", 0))
+                    logger.info(f"Bybit: fetched {len(funding_data)} symbols")
+        except Exception as e:
+            logger.warning(f"Failed to fetch Bybit funding rates: {e}")
     
-    # Fetch Bybit supported symbols
-    try:
-        response = requests.get(
-            "https://api.bybit.com/v5/market/instruments-info?category=linear",
-            timeout=10
-        )
-        if response.status_code == 200:
-            data = response.json()
-            if data.get("retCode") == 0:
-                for inst in data.get("result", {}).get("list", []):
-                    symbol = inst.get("symbol", "")
-                    if symbol.endswith("USDT"):
-                        base = symbol.replace("USDT", "")
-                        supported["bybit"].add(f"{base}/USDT")
-                logger.info(f"Bybit: {len(supported['bybit'])} USDT perpetuals found")
-    except Exception as e:
-        logger.warning(f"Failed to fetch Bybit instruments: {e}")
+    # Fetch from OKX
+    if "okx" in enabled_exchanges:
+        try:
+            for symbol in symbols:
+                base = symbol.split("/")[0]
+                inst_id = f"{base}-USDT-SWAP"
+                
+                response = requests.get(
+                    f"https://www.okx.com/api/v5/public/funding-rate?instId={inst_id}",
+                    timeout=10
+                )
+                if response.status_code == 200:
+                    data = response.json()
+                    if data.get("code") == "0" and data.get("data"):
+                        fr = float(data["data"][0].get("fundingRate", 0))
+                        funding_data[symbol]["okx"] = fr
+        except Exception as e:
+            logger.warning(f"Failed to fetch OKX funding rates: {e}")
     
-    return supported
+    return funding_data
 
 
-def find_common_symbols(
-    supported: dict[str, set[str]], 
-    exchanges: list[str],
+def calculate_top_arbitrage_opportunities(
+    funding_data: dict[str, dict[str, float]],
+    trade_amount: float = 10000.0
+) -> list[ArbitrageOpportunity]:
+    """
+    Calculate top arbitrage opportunities by PNL.
+    
+    For each symbol, find the best long/short exchange pair with highest spread.
+    """
+    opportunities: list[ArbitrageOpportunity] = []
+    
+    for symbol, exchanges in funding_data.items():
+        if len(exchanges) < 2:
+            continue
+        
+        # Find best arbitrage pair (highest spread)
+        exchange_list = list(exchanges.items())
+        best_opportunity = None
+        best_spread = 0
+        
+        for i, (ex_a, rate_a) in enumerate(exchange_list):
+            for ex_b, rate_b in exchange_list[i+1:]:
+                spread = abs(rate_a - rate_b)
+                if spread > best_spread:
+                    best_spread = spread
+                    # Long on lower rate, short on higher rate
+                    if rate_a < rate_b:
+                        best_opportunity = (ex_a, ex_b, rate_a, rate_b)
+                    else:
+                        best_opportunity = (ex_b, ex_a, rate_b, rate_a)
+        
+        if best_opportunity:
+            ex_long, ex_short, rate_long, rate_short = best_opportunity
+            spread_fund = rate_short - rate_long
+            pnl_usd = spread_fund * trade_amount * 2  # Both legs
+            pnl_pct = (pnl_usd / (trade_amount * 2)) * 100
+            
+            opportunities.append(ArbitrageOpportunity(
+                symbol=symbol,
+                pnl_usd=pnl_usd,
+                pnl_pct=pnl_pct,
+                spread=spread_fund,
+                long_exchange=ex_long,
+                short_exchange=ex_short
+            ))
+    
+    # Sort by PNL descending
+    opportunities.sort(key=lambda x: x.pnl_usd, reverse=True)
+    
+    return opportunities
+
+
+def get_common_symbols_from_exchanges(
+    enabled_exchanges: list[str],
     max_symbols: int = 50
 ) -> set[str]:
-    """
-    Find symbols supported by all specified exchanges.
-    
-    Prioritizes popular coins with good liquidity for arbitrage.
-    
-    Args:
-        supported: Dict mapping exchange_id to set of symbols
-        exchanges: List of exchange IDs to check (e.g., ["binance", "bybit", "okx"])
-        max_symbols: Maximum number of symbols to return
-    
-    Returns:
-        Set of common symbols across all exchanges (prioritized by popularity)
-    """
-    if not exchanges:
+    """Get symbols that exist on all enabled exchanges."""
+    if len(enabled_exchanges) < 2:
         return set()
     
-    # Start with symbols from first exchange
-    common = supported.get(exchanges[0], set()).copy()
+    supported: dict[str, set[str]] = {}
     
-    # Intersect with other exchanges
-    for ex_id in exchanges[1:]:
-        common &= supported.get(ex_id, set())
+    # Fetch from each exchange
+    if "binance" in enabled_exchanges:
+        try:
+            response = requests.get(
+                "https://fapi.binance.com/fapi/v1/exchangeInfo",
+                timeout=10
+            )
+            if response.status_code == 200:
+                data = response.json()
+                symbols = set()
+                for sym_info in data.get("symbols", []):
+                    symbol = sym_info.get("symbol", "")
+                    if symbol.endswith("USDT") and sym_info.get("status") == "TRADING":
+                        base = symbol.replace("USDT", "")
+                        symbols.add(f"{base}/USDT")
+                supported["binance"] = symbols
+                logger.info(f"Binance: {len(symbols)} symbols")
+        except Exception as e:
+            logger.warning(f"Failed to fetch Binance symbols: {e}")
     
-    # Priority list of popular coins for arbitrage
-    popular_coins = [
-        # Major coins
-        "BTC", "ETH", "SOL", "XRP", "DOGE", "ADA", "AVAX", "DOT", "LINK", "MATIC",
-        # Large cap
-        "UNI", "ATOM", "LTC", "BCH", "ALGO", "FIL", "AAVE", "ETC", "NEAR", "APT",
-        # Mid cap
-        "ARB", "OP", "INJ", "SEI", "SUI", "TIA", "RUNE", "FTM", "EGLD", "XTZ",
-        # Memecoins (high volatility = good arbitrage)
-        "SHIB", "PEPE", "FLOKI", "BONK", "WIF", "BOME", "SLF", "MEW"
-    ]
+    if "bybit" in enabled_exchanges:
+        try:
+            response = requests.get(
+                "https://api.bybit.com/v5/market/instruments-info?category=linear",
+                timeout=10
+            )
+            if response.status_code == 200:
+                data = response.json()
+                if data.get("retCode") == 0:
+                    symbols = set()
+                    for inst in data.get("result", {}).get("list", []):
+                        symbol = inst.get("symbol", "")
+                        if symbol.endswith("USDT"):
+                            base = symbol.replace("USDT", "")
+                            symbols.add(f"{base}/USDT")
+                    supported["bybit"] = symbols
+                    logger.info(f"Bybit: {len(symbols)} symbols")
+        except Exception as e:
+            logger.warning(f"Failed to fetch Bybit symbols: {e}")
     
-    # Sort: popular coins first, then alphabetically
-    def sort_key(symbol: str) -> tuple[int, str]:
-        base = symbol.split("/")[0]
-        if base in popular_coins:
-            return (popular_coins.index(base), symbol)
-        return (1000, symbol)  # Low priority
+    if "okx" in enabled_exchanges:
+        try:
+            response = requests.get(
+                "https://www.okx.com/api/v5/public/instruments?instType=SWAP",
+                timeout=10
+            )
+            if response.status_code == 200:
+                data = response.json()
+                if data.get("code") == "0":
+                    symbols = set()
+                    for inst in data.get("data", []):
+                        inst_id = inst.get("instId", "")
+                        if inst_id.endswith("-USDT-SWAP"):
+                            base = inst_id.replace("-USDT-SWAP", "")
+                            symbols.add(f"{base}/USDT")
+                    supported["okx"] = symbols
+                    logger.info(f"OKX: {len(symbols)} symbols")
+        except Exception as e:
+            logger.warning(f"Failed to fetch OKX symbols: {e}")
     
-    sorted_symbols = sorted(common, key=sort_key)
+    # Find common symbols
+    if not supported:
+        return set()
     
-    return set(sorted_symbols[:max_symbols])
+    common = list(supported.values())[0].copy()
+    for symbols in list(supported.values())[1:]:
+        common &= symbols
+    
+    return set(list(common)[:max_symbols])
 
 
-def add_new_symbols_to_config(
+def add_top_symbols_by_pnl(
     config_path: Path,
-    new_symbols: set[str],
+    top_n: int = 10,
     max_total_symbols: int = 50
 ) -> tuple[int, list[str]]:
     """
-    Add new symbols to config/exchanges.yaml if they don't exist.
+    Add top N symbols by PNL to config.
     
     Args:
         config_path: Path to exchanges.yaml
-        new_symbols: Set of symbols to add (e.g., {"BTC/USDT", "ETH/USDT"})
+        top_n: Number of top symbols to add (default: 10)
         max_total_symbols: Maximum total symbols allowed
     
     Returns:
@@ -200,91 +251,94 @@ def add_new_symbols_to_config(
     with open(config_path, "r", encoding="utf-8") as f:
         config = yaml.safe_load(f)
     
-    # Get current symbols
+    # Get enabled exchanges and current symbols
+    enabled_exchanges = [ex["id"] for ex in config.get("exchanges", []) if ex.get("enabled", False)]
     current_symbols = set(config.get("symbols", []))
+    trade_amount = config.get("trade_amount_per_leg", 10000.0)
+    
+    logger.info(f"Enabled exchanges: {enabled_exchanges}")
     logger.info(f"Current symbols: {len(current_symbols)}")
     
-    # Find new symbols to add
-    symbols_to_add = new_symbols - current_symbols
+    if len(enabled_exchanges) < 2:
+        logger.warning("Need at least 2 enabled exchanges for arbitrage")
+        return 0, []
+    
+    # Get common symbols across exchanges
+    logger.info("Fetching common symbols from exchanges...")
+    common_symbols = get_common_symbols_from_exchanges(enabled_exchanges, max_symbols=100)
+    logger.info(f"Common symbols: {len(common_symbols)}")
+    
+    if not common_symbols:
+        logger.warning("No common symbols found across exchanges")
+        return 0, []
+    
+    # Get funding rates and calculate PNL
+    logger.info("Fetching funding rates...")
+    funding_data = get_funding_rates_from_exchanges(list(common_symbols), enabled_exchanges)
+    
+    # Calculate top opportunities by PNL
+    logger.info("Calculating top arbitrage opportunities...")
+    opportunities = calculate_top_arbitrage_opportunities(funding_data, trade_amount)
+    
+    # Take top N by PNL
+    top_opportunities = opportunities[:top_n]
+    
+    logger.info(f"Top {top_n} opportunities by PNL:")
+    for i, opp in enumerate(top_opportunities, 1):
+        logger.info(f"  {i}. {opp.symbol}: PNL=${opp.pnl_usd:.2f} ({opp.pnl_pct:.2f}%) "
+                   f"Long {opp.long_exchange} / Short {opp.short_exchange}")
+    
+    # Extract symbols from top opportunities
+    top_symbols = {opp.symbol for opp in top_opportunities}
+    
+    # Filter out already existing symbols
+    symbols_to_add = top_symbols - current_symbols
     logger.info(f"New symbols to add: {len(symbols_to_add)}")
     
     # Check if adding would exceed limit
     if len(current_symbols) + len(symbols_to_add) > max_total_symbols:
-        # Trim to fit
         allowed = max_total_symbols - len(current_symbols)
         if allowed <= 0:
             logger.warning("Symbol limit reached, no new symbols added")
             return 0, []
-        
-        # Prioritize major coins
-        major_coins = ["BTC", "ETH", "SOL", "XRP", "DOGE", "ADA", "AVAX", "DOT", "LINK", "MATIC"]
-        sorted_to_add = sorted(
-            symbols_to_add,
-            key=lambda s: (
-                0 if any(s.startswith(f"{mc}/") for mc in major_coins) else 1,
-                s
-            )
-        )
-        symbols_to_add = set(sorted_to_add[:allowed])
-        logger.info(f"Trimmed to {len(symbols_to_add)} symbols to stay within limit")
+        symbols_to_add = set(list(symbols_to_add)[:allowed])
     
     # Add symbols
     added_symbols = []
     for symbol in sorted(symbols_to_add):
         config["symbols"].append(symbol)
         added_symbols.append(symbol)
-        logger.info(f"Added symbol: {symbol}")
+        logger.info(f"Added: {symbol}")
     
     # Save config
     with open(config_path, "w", encoding="utf-8") as f:
         yaml.dump(config, f, allow_unicode=True, sort_keys=False)
     
-    logger.info(f"Config updated: {len(added_symbols)} symbols added")
+    logger.info(f"✅ Added {len(added_symbols)} top symbols by PNL")
     return len(added_symbols), added_symbols
 
 
 def main() -> None:
-    """Main entry point for CoinGlass symbol discovery."""
-    logging.basicConfig(level=logging.INFO)
+    """Main entry point."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s"
+    )
     
     config_path = Path("config/exchanges.yaml")
     
-    logger.info("Starting CoinGlass symbol discovery...")
+    logger.info("Starting top symbols discovery by PNL...")
     
-    # 1. Get supported symbols per exchange
-    logger.info("Fetching supported symbols from exchanges...")
-    supported = get_supported_symbols_by_exchange()
-    
-    for ex_id, symbols in supported.items():
-        logger.info(f"  {ex_id}: {len(symbols)} symbols")
-    
-    # 2. Find common symbols across all enabled exchanges
-    with open(config_path, "r", encoding="utf-8") as f:
-        config = yaml.safe_load(f)
-    
-    enabled_exchanges = [ex["id"] for ex in config.get("exchanges", []) if ex.get("enabled", False)]
-    logger.info(f"Enabled exchanges: {enabled_exchanges}")
-    
-    if len(enabled_exchanges) < 2:
-        logger.warning("Need at least 2 enabled exchanges for arbitrage")
-        return
-    
-    common_symbols = find_common_symbols(supported, enabled_exchanges, max_symbols=50)
-    logger.info(f"Common symbols across {len(enabled_exchanges)} exchanges: {len(common_symbols)}")
-    
-    # 3. Add new symbols to config
-    added_count, added_list = add_new_symbols_to_config(
+    added_count, added_list = add_top_symbols_by_pnl(
         config_path,
-        common_symbols,
+        top_n=10,
         max_total_symbols=50
     )
     
-    logger.info(f"✅ Added {added_count} new symbols:")
+    logger.info(f"Complete! Added {added_count} symbols:")
     for symbol in added_list:
         logger.info(f"  + {symbol}")
     
-    logger.info("CoinGlass symbol discovery complete!")
-
 
 if __name__ == "__main__":
     main()
