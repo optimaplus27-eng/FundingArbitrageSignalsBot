@@ -6,6 +6,7 @@ import requests
 import hmac
 import hashlib
 import time
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -15,6 +16,15 @@ from src.data.models import DataSourceKind, NormalizedFundingData, ExchangeConfi
 
 class RequestsFetcher:
     """REST fetcher using requests library with direct API calls."""
+
+    # Universal symbol normalization patterns (applies to all exchanges)
+    # Pattern for leverage tokens: 1000XXX (e.g., 1000SHIB, 1000PEPE, 1000ANYCOIN)
+    LEVERAGE_TOKEN_PATTERN = re.compile(r"^1000[A-Z]+$")
+
+    # Exchange-specific aliases (only for renamed coins)
+    SYMBOL_ALIASES = {
+        "MATIC": "POLYGON",  # MATIC renamed to POLYGON on some exchanges
+    }
 
     def __init__(self, exchange_config: ExchangeConfig) -> None:
         self._config = exchange_config
@@ -27,12 +37,38 @@ class RequestsFetcher:
     def source_kind(self) -> DataSourceKind:
         return DataSourceKind.REST
 
+    @staticmethod
+    def normalize_symbol(base_symbol: str, exchange_id: str) -> str:
+        """
+        Normalize symbol for exchange-specific format.
+        
+        Handles universal patterns (leverage tokens) and exchange-specific aliases.
+        
+        Args:
+            base_symbol: Symbol without /USDT (e.g., "BTC", "1000SHIB", "MATIC")
+            exchange_id: Exchange identifier (binance, bybit, okx)
+            
+        Returns:
+            Normalized symbol for the exchange
+        """
+        # Check for leverage token format: 1000XXX (universal pattern)
+        if RequestsFetcher.LEVERAGE_TOKEN_PATTERN.match(base_symbol):
+            # Already in correct format for all exchanges
+            return base_symbol
+        
+        # Apply exchange-specific aliases
+        if exchange_id == "bybit":
+            return RequestsFetcher.SYMBOL_ALIASES.get(base_symbol, base_symbol)
+        
+        # Default: return as-is
+        return base_symbol
+
     def fetch(
         self,
         exchange_id: str,
         symbols: list[str],
     ) -> list[NormalizedFundingData]:
-        """Fetch funding rates using direct REST calls."""
+        """Fetch funding rates using direct API calls."""
         if exchange_id == "binance":
             return self._fetch_binance(symbols)
         elif exchange_id == "bybit":
@@ -49,8 +85,11 @@ class RequestsFetcher:
 
         for symbol in symbols:
             try:
-                # Convert symbol format: BTC/USDT -> BTCUSDT
-                market_symbol = symbol.replace("/", "")
+                # Extract base symbol: BTC/USDT -> BTC
+                base = symbol.split("/")[0]
+                
+                # Normalize for Binance (handles 1000XXX pattern)
+                market_symbol = self.normalize_symbol(base, "binance")
 
                 # Fetch funding rate
                 response = self._session.get(
@@ -58,7 +97,7 @@ class RequestsFetcher:
                     params={"symbol": market_symbol},
                     timeout=10
                 )
-
+                
                 if response.status_code != 200:
                     raise DataSourceError(f"Binance API error: {response.status_code} - {response.text}")
 
@@ -85,32 +124,15 @@ class RequestsFetcher:
         base_url = "https://api.bybit.com"
         rows: list[NormalizedFundingData] = []
         import logging
-        import re
         logger = logging.getLogger(__name__)
-
-        # Bybit symbol aliases: maps internal names to Bybit format
-        # Some coins have different ticker names on Bybit
-        bybit_aliases = {
-            "MATIC": "POLYGON",  # MATIC renamed to POLYGON
-        }
 
         for symbol in symbols:
             try:
-                # Convert symbol format: BTC/USDT -> BTCUSDT
-                base = symbol.replace("/", "")
+                # Extract base symbol: BTC/USDT -> BTC
+                base = symbol.split("/")[0]
                 
-                # Apply alias mapping if needed
-                bybit_base = bybit_aliases.get(base, base)
-                
-                # Handle leverage token format: 1000XXX (e.g., 1000SHIB, 1000PEPE, 1000SATS)
-                # Bybit uses prefix "1000" for leveraged tokens
-                # Pattern: 1000 followed by uppercase letters
-                if re.match(r"^1000[A-Z]+$", bybit_base):
-                    # Already in leverage token format, use as-is
-                    bybit_symbol = bybit_base
-                else:
-                    # Regular symbol
-                    bybit_symbol = bybit_base
+                # Normalize for Bybit (handles 1000XXX pattern + aliases)
+                bybit_symbol = self.normalize_symbol(base, "bybit")
 
                 response = self._session.get(
                     f"{base_url}/v5/market/tickers",
@@ -186,8 +208,8 @@ class RequestsFetcher:
                     logger.debug(f"OKX does not support {symbol} (not in whitelist)")
                     continue
 
-                # Convert symbol format: BTC/USDT -> BTC-USD-SWAP (OKX uses USD for perpetual)
-                market_symbol = f"{base}-USD-SWAP"
+                # Normalize for OKX (handles 1000XXX pattern)
+                market_symbol = f"{self.normalize_symbol(base, 'okx')}-USD-SWAP"
 
                 # Fetch funding rate history
                 response = self._session.get(

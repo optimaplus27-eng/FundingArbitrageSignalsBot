@@ -35,26 +35,24 @@
 | Bybit | `BASEUSDT` | `BTCUSDT` |
 | OKX | `BASE-USD-SWAP` | `BTC-USD-SWAP` |
 
-### Special Cases (Bybit)
+### Universal Leverage Token Pattern (All Exchanges)
 
-#### 1. Renamed Coins
-- `MATIC/USDT` → `POLYGONUSDT` (MATIC renamed to POLYGON)
+**Pattern**: `1000[A-Z]+` (1000 + any uppercase letters)
 
-#### 2. Leverage Token Format (Universal Pattern)
-Bybit uses prefix `1000` for leveraged tokens. This is an **open-ended pattern** - any coin can have this format:
+Applies to **ALL exchanges** automatically:
 
-| Internal Format | Bybit Format | Pattern |
-|-----------------|--------------|---------|
-| `1000XXX/USDT` | `1000XXXUSDT` | `1000` + any uppercase letters |
+| Internal | Binance | Bybit | OKX |
+|----------|---------|-------|-----|
+| `1000SHIB/USDT` | `1000SHIB` | `1000SHIB` | `1000SHIB-USD-SWAP` |
+| `1000PEPE/USDT` | `1000PEPE` | `1000PEPE` | `1000PEPE-USD-SWAP` |
+| `1000XXX/USDT` | `1000XXX` | `1000XXX` | `1000XXX-USD-SWAP` |
 
-**Examples** (any coin can follow this pattern):
-- `1000SHIB/USDT` → `1000SHIBUSDT`
-- `1000PEPE/USDT` → `1000PEPEUSDT`
-- `1000SATS/USDT` → `1000SATSUSDT`
-- `1000DOGE/USDT` → `1000DOGEUSDT`
-- `1000ANYCOIN/USDT` → `1000ANYCOINUSDT`
+**Implementation**: Regex `^1000[A-Z]+$` automatically detects and handles any leverage token format.
 
-**Implementation**: Regex pattern `^1000[A-Z]+$` automatically detects and handles any 1000XXX format.
+### Exchange-Specific Aliases
+
+Only **Bybit** has special alias mapping:
+- `MATIC/USDT` → `POLYGONUSDT` (Polygon renamed)
 
 ### OKX Whitelist
 OKX only supports ~40 major coins. Whitelist in `src/data/requests_fetcher.py`:

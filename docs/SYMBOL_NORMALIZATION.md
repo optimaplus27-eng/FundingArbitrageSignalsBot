@@ -7,99 +7,94 @@ Different exchanges use different ticker formats for the same trading pairs. Thi
 ## Internal Format
 
 All symbols in the bot use the format: `BASE/USDT`
-- Examples: `BTC/USDT`, `ETH/USDT`, `SHIB/USDT`, `PEPE/USDT`
+- Examples: `BTC/USDT`, `ETH/USDT`, `1000SHIB/USDT`, `1000PEPE/USDT`
 
 ## Exchange-Specific Formats
 
-### Binance
+| Exchange | Format | Example |
+|----------|--------|---------|
+| Binance | `BASEUSDT` | `BTCUSDT` |
+| Bybit | `BASEUSDT` | `BTCUSDT` |
+| OKX | `BASE-USD-SWAP` | `BTC-USD-SWAP` |
 
-- **Format**: `BASEUSDT` (no slash, uppercase)
-- **Example**: `BTC/USDT` → `BTCUSDT`
-- **Implementation**: `symbol.replace("/", "")`
+## Universal Leverage Token Pattern (ALL EXCHANGES)
 
-### Bybit
+**Pattern**: `1000[A-Z]+` (1000 + any uppercase letters)
 
-- **Format**: `BASEUSDT` (no slash, uppercase)
-- **Example**: `BTC/USDT` → `BTCUSDT`
-- **Special Cases**:
-  - `MATIC/USDT` → `POLYGONUSDT` (MATIC renamed to POLYGON)
-  - `1000PEPE/USDT` → `1000PEPEUSDT` (leverage token format)
-  - `1000SHIB/USDT` → `1000SHIBUSDT` (leverage token format)
+This is an **open-ended pattern** that applies to **ALL exchanges** automatically:
 
-### OKX
+| Internal Format | Binance | Bybit | OKX |
+|-----------------|---------|-------|-----|
+| `1000SHIB/USDT` | `1000SHIB` | `1000SHIB` | `1000SHIB-USD-SWAP` |
+| `1000PEPE/USDT` | `1000PEPE` | `1000PEPE` | `1000PEPE-USD-SWAP` |
+| `1000SATS/USDT` | `1000SATS` | `1000SATS` | `1000SATS-USD-SWAP` |
+| `1000XXX/USDT` | `1000XXX` | `1000XXX` | `1000XXX-USD-SWAP` |
 
-- **Format**: `BASE-USD-SWAP` (perpetual swap)
-- **Example**: `BTC/USDT` → `BTC-USD-SWAP`
-- **Whitelist**: Only ~40 major coins supported (see `src/data/requests_fetcher.py`)
+**Implementation**:
+```python
+# Universal regex pattern (applies to all exchanges)
+if re.match(r"^1000[A-Z]+$", base_symbol):
+    # Already in correct format for all exchanges
+    return base_symbol
+```
 
-## Symbol Alias Mapping (Bybit)
+This automatically handles **any** coin in 1000XXX format without manual configuration.
 
-### Renamed Coins
+## Exchange-Specific Aliases
+
+### Bybit Only
+
 | Internal | Bybit Format | Notes |
 |----------|--------------|-------|
 | MATIC/USDT | POLYGONUSDT | Polygon renamed |
 
-### Leverage Token Format (Universal Pattern)
+### Binance & OKX
 
-**Pattern**: `1000[A-Z]+` (1000 + any uppercase letters)
-
-Bybit uses prefix `1000` for leveraged tokens. This is an **open-ended pattern** - any coin can have this format:
-
-| Internal | Bybit Format | Notes |
-|----------|--------------|-------|
-| 1000SHIB/USDT | 1000SHIBUSDT | Any coin |
-| 1000PEPE/USDT | 1000PEPEUSDT | Any coin |
-| 1000SATS/USDT | 1000SATSUSDT | Any coin |
-| 1000DOGE/USDT | 1000DOGEUSDT | Any coin |
-| 1000XXX/USDT | 1000XXXUSDT | Any coin |
-
-**Implementation**:
-```python
-import re
-
-# Universal regex pattern for leverage tokens
-if re.match(r"^1000[A-Z]+$", bybit_base):
-    # Already in leverage token format, use as-is
-    bybit_symbol = bybit_base
-else:
-    # Regular symbol (apply aliases if needed)
-    bybit_symbol = bybit_aliases.get(bybit_base, bybit_base)
-```
-
-This automatically handles **any** coin in 1000XXX format without manual configuration.
+No special aliases - symbols used as-is.
 
 ## Implementation
 
 Normalization is handled in `src/data/requests_fetcher.py`:
 
 ```python
-# Bybit alias mapping
-bybit_aliases = {
-    "POLYGON": "POLYGON",
-    "1000PEPE": "1000PEPE",
-    "1000SHIB": "1000SHIB",
-    "1000SATS": "1000SATS",
-}
-
-bybit_symbol = bybit_aliases.get(base, base)
+class RequestsFetcher:
+    # Universal pattern for leverage tokens
+    LEVERAGE_TOKEN_PATTERN = re.compile(r"^1000[A-Z]+$")
+    
+    # Exchange-specific aliases (only Bybit)
+    SYMBOL_ALIASES = {
+        "MATIC": "POLYGON",
+    }
+    
+    @staticmethod
+    def normalize_symbol(base_symbol: str, exchange_id: str) -> str:
+        # Check for 1000XXX pattern (universal)
+        if LEVERAGE_TOKEN_PATTERN.match(base_symbol):
+            return base_symbol
+        
+        # Apply exchange-specific aliases
+        if exchange_id == "bybit":
+            return SYMBOL_ALIASES.get(base_symbol, base_symbol)
+        
+        return base_symbol
 ```
 
 ## Adding New Symbols
 
-1. Add to `config/exchanges.yaml` in internal format: `NEWCOIN/USDT`
-2. If exchange uses different ticker, add alias in `src/data/requests_fetcher.py`
+1. Add to `config/exchanges.yaml` in internal format: `NEWCOIN/USDT` or `1000NEWCOIN/USDT`
+2. If exchange uses different ticker (only Bybit), add alias in `src/data/requests_fetcher.py`
 3. Verify symbol exists on exchange via API
 4. Run `python scripts/add_coinglass_symbols.py` to auto-discover supported symbols
 
 ## Troubleshooting
 
-**Issue**: "Bybit no data for SYMBOL"
-- **Cause**: Symbol not supported on Bybit or wrong format
-- **Solution**: Check exchange API directly, add alias if needed
+**Issue**: "Exchange API error for SYMBOL"
+- **Cause**: Symbol not supported on exchange or wrong format
+- **Solution**: Check exchange API directly
 
-**Issue**: "OKX does not support SYMBOL (not in whitelist)"
-- **Cause**: Symbol not in OKX whitelist
-- **Solution**: Add to whitelist in `src/data/requests_fetcher.py` or remove from config
+**Issue**: "No data for SYMBOL"
+- **Cause**: Symbol not supported on exchange
+- **Solution**: Symbol may not be available on that exchange
 
 ## Supported Symbols
 
