@@ -1099,6 +1099,14 @@ class SettingsUI:
             "Введите тикер монеты (BTC, ETH, SOL и т.д.) — /USDT добавляется автоматически"
         ).classes("text-caption text-grey")
 
+        # Кнопка автодобавления
+        with ui.row().classes("q-mb-md gap-2"):
+            ui.button(
+                "🔍 Auto-add popular symbols",
+                on_click=self._auto_add_symbols,
+            ).props("color=info")
+            ui.label("Добавит популярные монеты из Binance/Bybit/OKX").classes("text-caption text-grey self-center")
+
         # Текущие символы
         ui.label("Текущие символы:").classes("text-subtitle2 q-mt-md")
         self._symbols_container = ui.column().classes("w-full gap-2")
@@ -1353,6 +1361,53 @@ class SettingsUI:
             logger.exception("Failed to remove symbol")
             ui.notify(f"Ошибка: {exc}", type="negative")
 
+    async def _auto_add_symbols(self) -> None:
+        """Automatically add popular symbols from exchanges."""
+        import subprocess
+        import sys
+        
+        ui.notify("Fetching supported symbols...", type="info")
+        
+        try:
+            # Run the script
+            result = subprocess.run(
+                [sys.executable, "scripts/add_coinglass_symbols.py"],
+                capture_output=True,
+                text=True,
+                timeout=60
+            )
+            
+            # Parse output for added symbols
+            added_symbols = []
+            for line in result.stdout.split("\n"):
+                if line.startswith("INFO:__main__:  + "):
+                    symbol = line.replace("INFO:__main__:  + ", "").strip()
+                    added_symbols.append(symbol)
+            
+            if added_symbols:
+                # Reload config
+                self.state.config = self.manager.load()
+                self._refresh_symbols_display()
+                ui.notify(f"Added {len(added_symbols)} symbols", type="positive")
+                
+                # Show added symbols in a dialog
+                with ui.dialog() as dialog, ui.card().classes("q-pa-md"):
+                    ui.label(f"Added {len(added_symbols)} symbols").classes("text-h6 q-mb-md")
+                    for symbol in added_symbols[:20]:  # Show first 20
+                        ui.label(f"✓ {symbol}")
+                    if len(added_symbols) > 20:
+                        ui.label(f"... and {len(added_symbols) - 20} more").classes("text-caption text-grey")
+                    ui.button("OK", on_click=dialog.close).props("color=primary")
+                dialog.open()
+            else:
+                ui.notify("No new symbols found", type="warning")
+                
+        except subprocess.TimeoutExpired:
+            ui.notify("Timeout fetching symbols", type="negative")
+        except Exception as exc:
+            logger.exception("Auto-add failed")
+            ui.notify(f"Error: {exc}", type="negative")
+
     def _indicator_for(self, exchange_id: str) -> str:
         return self.state.source_indicators.get(exchange_id, "🔴")
 
@@ -1369,7 +1424,7 @@ class SettingsUI:
         except (OSError, ValueError) as exc:
             logger.exception("Failed to persist trade amount")
             ui.notify(f"Ошибка сохранения: {exc}", type="negative")
-
+        
     async def _save_connections(self) -> None:
         """Save connection settings."""
         try:
