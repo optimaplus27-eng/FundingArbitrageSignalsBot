@@ -643,6 +643,12 @@ class SettingsUI:
                 ui.label("Total Signals").classes("text-subtitle2")
                 self._home_total_signals = ui.label("0").classes("text-h5 text-info")
 
+        # Refresh and Export buttons (moved above table)
+        with ui.row().classes("q-mb-md"):
+            ui.button("🔄 Refresh Now", on_click=self._refresh_home_data).props("color=primary")
+            ui.button("📥 Export CSV", on_click=self._export_csv).props("color=secondary")
+            ui.label("Next auto-refresh: :55 every hour").classes("text-caption text-grey self-center")
+
         # Table with arbitrage signals
         columns = [
             {"name": "symbol", "label": "Symbol", "field": "symbol", "align": "left", "sortable": True},
@@ -657,12 +663,6 @@ class SettingsUI:
         ]
 
         self._home_table = ui.table(columns=columns, rows=[]).classes("w-full")
-        
-        # Refresh and Export buttons
-        with ui.row().classes("q-mt-md"):
-            ui.button("🔄 Refresh Now", on_click=self._refresh_home_data).props("color=primary")
-            ui.button("📥 Export CSV", on_click=self._export_csv).props("color=secondary")
-            ui.label("Next auto-refresh: :55 every hour").classes("text-caption text-grey self-center")
 
     async def _refresh_home_data(self) -> None:
         """Fetch and display top 10 arbitrage signals."""
@@ -720,12 +720,7 @@ class SettingsUI:
             active_ids = [ex.id for ex in cfg.exchanges if ex.enabled]
             all_signals = engine.generate_signals(df_metrics, active_exchange_ids=active_ids)
 
-            # If no signals with positive profit, use demo data
-            if not all_signals:
-                ui.notify("No profitable arbitrage opportunities (real data), showing demo", type="info")
-                all_signals = self._generate_realistic_signals(df_metrics)
-            
-            # Use all signals (no time-based filtering)
+            # Use all signals
             filtered_signals = all_signals
             
             # Convert to table rows
