@@ -85,16 +85,13 @@ class RequestsFetcher:
         base_url = "https://api.bybit.com"
         rows: list[NormalizedFundingData] = []
         import logging
+        import re
         logger = logging.getLogger(__name__)
 
         # Bybit symbol aliases: maps internal names to Bybit format
-        # Some coins have different ticker formats on Bybit
+        # Some coins have different ticker names on Bybit
         bybit_aliases = {
-            "POLYGON": "POLYGON",  # MATIC renamed to POLYGON
-            "1000PEPE": "1000PEPE",  # Leveraged token format (if supported)
-            "1000SHIB": "1000SHIB",  # Leveraged token format (if supported)
-            "1000SATS": "1000SATS",
-            "1000DOGE": "1000DOGE",
+            "MATIC": "POLYGON",  # MATIC renamed to POLYGON
         }
 
         for symbol in symbols:
@@ -103,7 +100,17 @@ class RequestsFetcher:
                 base = symbol.replace("/", "")
                 
                 # Apply alias mapping if needed
-                bybit_symbol = bybit_aliases.get(base, base)
+                bybit_base = bybit_aliases.get(base, base)
+                
+                # Handle leverage token format: 1000XXX (e.g., 1000SHIB, 1000PEPE, 1000SATS)
+                # Bybit uses prefix "1000" for leveraged tokens
+                # Pattern: 1000 followed by uppercase letters
+                if re.match(r"^1000[A-Z]+$", bybit_base):
+                    # Already in leverage token format, use as-is
+                    bybit_symbol = bybit_base
+                else:
+                    # Regular symbol
+                    bybit_symbol = bybit_base
 
                 response = self._session.get(
                     f"{base_url}/v5/market/tickers",

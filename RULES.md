@@ -26,7 +26,7 @@
 ## Symbol Normalization
 
 ### Internal Format
-- All symbols use: `BASE/USDT` (e.g., `BTC/USDT`, `ETH/USDT`)
+- All symbols use: `BASE/USDT` (e.g., `BTC/USDT`, `ETH/USDT`, `1000SHIB/USDT`)
 
 ### Exchange Formats
 | Exchange | Format | Example |
@@ -36,12 +36,25 @@
 | OKX | `BASE-USD-SWAP` | `BTC-USD-SWAP` |
 
 ### Special Cases (Bybit)
-- `MATIC/USDT` → `POLYGONUSDT` (renamed)
-- `1000PEPE/USDT` → `1000PEPEUSDT` (leverage token)
-- `1000SHIB/USDT` → `1000SHIBUSDT` (leverage token)
-- `1000SATS/USDT` → `1000SATSUSDT` (leverage token)
 
-**Implementation**: See `src/data/requests_fetcher.py` - `_fetch_bybit()` method
+#### 1. Renamed Coins
+- `MATIC/USDT` → `POLYGONUSDT` (MATIC renamed to POLYGON)
+
+#### 2. Leverage Token Format (Universal Pattern)
+Bybit uses prefix `1000` for leveraged tokens. This is an **open-ended pattern** - any coin can have this format:
+
+| Internal Format | Bybit Format | Pattern |
+|-----------------|--------------|---------|
+| `1000XXX/USDT` | `1000XXXUSDT` | `1000` + any uppercase letters |
+
+**Examples** (any coin can follow this pattern):
+- `1000SHIB/USDT` → `1000SHIBUSDT`
+- `1000PEPE/USDT` → `1000PEPEUSDT`
+- `1000SATS/USDT` → `1000SATSUSDT`
+- `1000DOGE/USDT` → `1000DOGEUSDT`
+- `1000ANYCOIN/USDT` → `1000ANYCOINUSDT`
+
+**Implementation**: Regex pattern `^1000[A-Z]+$` automatically detects and handles any 1000XXX format.
 
 ### OKX Whitelist
 OKX only supports ~40 major coins. Whitelist in `src/data/requests_fetcher.py`:

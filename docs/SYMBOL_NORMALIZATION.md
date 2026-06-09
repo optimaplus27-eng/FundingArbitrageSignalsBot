@@ -34,14 +34,39 @@ All symbols in the bot use the format: `BASE/USDT`
 
 ## Symbol Alias Mapping (Bybit)
 
-Some coins have different ticker names on Bybit:
-
+### Renamed Coins
 | Internal | Bybit Format | Notes |
 |----------|--------------|-------|
 | MATIC/USDT | POLYGONUSDT | Polygon renamed |
-| 1000PEPE/USDT | 1000PEPEUSDT | Leveraged token (if supported) |
-| 1000SHIB/USDT | 1000SHIBUSDT | Leveraged token (if supported) |
-| 1000SATS/USDT | 1000SATSUSDT | Leveraged token (if supported) |
+
+### Leverage Token Format (Universal Pattern)
+
+**Pattern**: `1000[A-Z]+` (1000 + any uppercase letters)
+
+Bybit uses prefix `1000` for leveraged tokens. This is an **open-ended pattern** - any coin can have this format:
+
+| Internal | Bybit Format | Notes |
+|----------|--------------|-------|
+| 1000SHIB/USDT | 1000SHIBUSDT | Any coin |
+| 1000PEPE/USDT | 1000PEPEUSDT | Any coin |
+| 1000SATS/USDT | 1000SATSUSDT | Any coin |
+| 1000DOGE/USDT | 1000DOGEUSDT | Any coin |
+| 1000XXX/USDT | 1000XXXUSDT | Any coin |
+
+**Implementation**:
+```python
+import re
+
+# Universal regex pattern for leverage tokens
+if re.match(r"^1000[A-Z]+$", bybit_base):
+    # Already in leverage token format, use as-is
+    bybit_symbol = bybit_base
+else:
+    # Regular symbol (apply aliases if needed)
+    bybit_symbol = bybit_aliases.get(bybit_base, bybit_base)
+```
+
+This automatically handles **any** coin in 1000XXX format without manual configuration.
 
 ## Implementation
 
