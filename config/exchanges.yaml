@@ -29,6 +29,14 @@ symbols:
 - MRVL/USDT
 - PHAROS/USDT
 - QCOM/USDT
+- AAOI/USDT
+- BMT/USDT
+- ENJ/USDT
+- IRYS/USDT
+- KAT/USDT
+- LYN/USDT
+- ME/USDT
+- PHA/USDT
 exchanges:
 - id: binance
   name: Binance

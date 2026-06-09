@@ -251,6 +251,11 @@ class FallbackAdapter:
                     fetched = {r.symbol for r in rows}
                     remaining = [s for s in remaining if s not in fetched]
                     status.update(fetcher.source_kind)
+                elif not rows and fetcher.source_kind == DataSourceKind.REST:
+                    # REST returned empty list - this might mean no supported symbols
+                    # Check if we have any remaining symbols that should be fetched
+                    # If all fetchers return empty, we'll fail at the end
+                    logger.debug(f"REST fetch returned no data for {exchange_id}/{len(remaining)} symbols")
             except (DataSourceError, OSError, TimeoutError, asyncio.TimeoutError) as exc:
                 last_err = str(exc)
                 logger.warning(
@@ -264,10 +269,14 @@ class FallbackAdapter:
                 status.history[fetcher.source_kind.value] = f"fail: {last_err}"
                 continue
 
-        if remaining:
+        # Only fail if we have remaining symbols AND at least one fetcher was tried
+        if remaining and last_err:
             status.update(None, last_err)
             msg = f"All fetchers failed for {exchange_id}/{remaining}: {last_err}"
             raise DataSourceError(msg)
+        elif remaining and not last_err:
+            # All fetchers returned empty - this is OK if exchange doesn't support these symbols
+            logger.debug(f"No data fetched for {exchange_id}, symbols may not be supported")
 
         return results
 

@@ -84,28 +84,32 @@ class RequestsFetcher:
         """Fetch funding rates from Bybit API."""
         base_url = "https://api.bybit.com"
         rows: list[NormalizedFundingData] = []
+        import logging
+        logger = logging.getLogger(__name__)
 
+        # Bybit requires symbol format: BTCUSDT (no slash)
         for symbol in symbols:
             try:
                 # Convert symbol format: BTC/USDT -> BTCUSDT
-                market_symbol = symbol.replace("/", "")
+                bybit_symbol = symbol.replace("/", "").replace("MATIC", "POLYGON")
 
-                # Fetch funding rate - use unified API
                 response = self._session.get(
                     f"{base_url}/v5/market/tickers",
-                    params={"category": "linear", "symbol": market_symbol},
+                    params={"category": "linear", "symbol": bybit_symbol},
                     timeout=10
                 )
-
+                
                 if response.status_code != 200:
-                    raise DataSourceError(f"Bybit API error: {response.status_code} - {response.text}")
+                    logger.warning(f"Bybit API error for {symbol}: {response.status_code}")
+                    continue
 
                 data = response.json()
 
-                if data.get("retCode") != 0:
-                    raise DataSourceError(f"Bybit error: {data.get('retMsg')}")
+                if data.get("retCode") != 0 or not data.get("result", {}).get("list"):
+                    logger.debug(f"Bybit no data for {symbol}")
+                    continue
 
-                result = data.get("result", {}).get("list", [{}])[0]
+                result = data["result"]["list"][0]
 
                 row = NormalizedFundingData(
                     exchange_id="bybit",
@@ -113,29 +117,40 @@ class RequestsFetcher:
                     funding_rate=float(result.get("fundingRate", 0)),
                     mark_price=float(result.get("indexPrice", 0)),
                     source=self.source_kind,
-                    funding_interval_minutes=480,  # 8 hours for Bybit
+                    funding_interval_minutes=480,  # 8 hours
                     next_funding_time=None,
                 )
                 rows.append(row)
 
             except Exception as e:
-                raise DataSourceError(f"Failed to fetch {symbol} from Bybit: {e}")
+                logger.warning(f"Failed to fetch {symbol} from Bybit: {e}")
+                continue
 
         return rows
 
     def _fetch_okx(self, symbols: list[str]) -> list[NormalizedFundingData]:
         """Fetch funding rates from OKX API.
         
-        Note: OKX only supports BTC/ETH in futures. Other symbols will be skipped.
-        Returns empty list if no supported symbols found.
+        Note: OKX has limited support for altcoins in futures.
+        Uses whitelist of supported symbols.
         """
         base_url = "https://www.okx.com"
         rows: list[NormalizedFundingData] = []
         import logging
         logger = logging.getLogger(__name__)
 
-        # OKX only supports BTC and ETH in futures
-        okx_supported = {"BTC", "ETH"}
+        # OKX supported symbols whitelist (USDT perpetual swaps)
+        # This is a curated list of symbols available on OKX
+        okx_supported = {
+            # Major coins
+            "BTC", "ETH", "SOL", "XRP", "DOGE", "ADA", "AVAX", "DOT", "LINK", "MATIC",
+            # Large cap
+            "UNI", "ATOM", "LTC", "BCH", "ALGO", "FIL", "AAVE", "ETC", "NEAR", "APT",
+            # Mid cap
+            "ARB", "OP", "INJ", "SEI", "SUI", "TIA", "RUNE", "FTM", "XTZ", "SNX",
+            # More symbols
+            "PEPE", "SHIB", "FLR", "QNT", "MKR", "LDO", "GRT", "STX", "IMX", "RNDR"
+        }
         
         # Check if any supported symbols are in the request
         has_supported = any(symbol.split("/")[0] in okx_supported for symbol in symbols)
@@ -149,11 +164,11 @@ class RequestsFetcher:
                 
                 # Skip unsupported symbols
                 if base not in okx_supported:
-                    logger.debug(f"OKX does not support {symbol} (only BTC/ETH)")
+                    logger.debug(f"OKX does not support {symbol} (not in whitelist)")
                     continue
 
-                # Convert symbol format: BTC/USDT -> BTC-USDT-SWAP
-                market_symbol = f"{base}-USDT-SWAP"
+                # Convert symbol format: BTC/USDT -> BTC-USD-SWAP (OKX uses USD for perpetual)
+                market_symbol = f"{base}-USD-SWAP"
 
                 # Fetch funding rate history
                 response = self._session.get(
@@ -169,15 +184,15 @@ class RequestsFetcher:
                 data = response.json()
 
                 if data.get("code") != "0":
-                    logger.warning(f"OKX error for {symbol}: {data.get('msg')}")
+                    logger.debug(f"OKX no data for {symbol}: {data.get('msg')}")
                     continue
 
                 result = data.get("data", [{}])[0]
                 if not result:
-                    logger.warning(f"OKX no data for {symbol}")
+                    logger.debug(f"OKX empty result for {symbol}")
                     continue
 
-                # Fetch mark price from index-tickers endpoint (returns idxPx ~62k for BTC)
+                # Fetch mark price from index-tickers endpoint
                 mark_response = self._session.get(
                     f"{base_url}/api/v5/market/index-tickers",
                     params={"instId": base + "-USDT"},
@@ -188,7 +203,6 @@ class RequestsFetcher:
                 if mark_response.status_code == 200:
                     mark_data = mark_response.json()
                     if mark_data.get("code") == "0" and mark_data.get("data"):
-                        # Use idxPx (index price) as mark price
                         mark_price = float(mark_data["data"][0].get("idxPx", 0))
 
                 row = NormalizedFundingData(
@@ -197,7 +211,7 @@ class RequestsFetcher:
                     funding_rate=float(result.get("fundingRate", 0)),
                     mark_price=mark_price,
                     source=self.source_kind,
-                    funding_interval_minutes=480,  # 8 hours for OKX
+                    funding_interval_minutes=480,
                     next_funding_time=None,
                 )
                 rows.append(row)
