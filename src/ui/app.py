@@ -18,6 +18,7 @@ from src.data.fallback_adapter import FallbackAdapter
 from src.data.models import ExchangeConfig
 from src.utils.config_manager import AppConfig, ConfigManager
 from src.utils.metrics import get_metrics
+from src import __version__ as bot_version
 
 logger = logging.getLogger(__name__)
 
@@ -621,7 +622,10 @@ class SettingsUI:
             
     def _build_home_panel(self) -> None:
         """Home tab: Top 10 arbitrage opportunities by PNL."""
-        ui.label("📊 Top Arbitrage Opportunities").classes("text-h5 q-mb-md")
+        with ui.row().classes("items-center gap-2"):
+            ui.label("📊 Top Arbitrage Opportunities").classes("text-h5")
+            ui.label(f"v{bot_version}").classes("text-caption text-grey self-start")
+        
         ui.label(
             "Top 10 coins ranked by net profit across all exchanges. Click Refresh to update."
         ).classes("text-caption text-grey q-mb-md")

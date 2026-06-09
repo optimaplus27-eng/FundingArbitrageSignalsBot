@@ -2,6 +2,8 @@
 
 Async funding-rate arbitrage signal generator (no trade execution).
 
+**Version: 1.0.0**
+
 ## Status: MVP Complete ✅
 
 **47 tests passing** | Production-ready architecture | 3 exchanges (binance, bybit, okx) | WebSocket with dynamic autoscaling
@@ -14,6 +16,9 @@ python main.py
 
 # CLI mode - one cycle
 python main.py --run-once
+
+# Check version
+python main.py --version
 
 # Run tests
 pytest tests/ -q

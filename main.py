@@ -20,6 +20,7 @@ from src.data.fallback_adapter import FallbackAdapter
 from src.ui.app import AppState, create_app
 from src.utils.config_manager import ConfigManager
 from src.utils.logging_setup import setup_logging
+from src import __version__ as bot_version
 
 log = structlog.get_logger(__name__)
 
@@ -46,6 +47,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--run-once", action="store_true", help="Run one cycle and exit")
     parser.add_argument("--no-ui", action="store_true", help="Scheduler only, no NiceGUI")
     parser.add_argument("--env-ci", action="store_true", help="Fail startup if env check fails")
+    parser.add_argument("--version", action="store_true", help="Show version and exit")
     return parser.parse_args()
 
 
@@ -70,6 +72,12 @@ def build_orchestrator(app_state: AppState) -> tuple[Orchestrator, AsyncIOSchedu
 
 def main() -> None:
     args = parse_args()
+    
+    # Handle --version flag
+    if args.version:
+        print(f"Funding Arbitrage Signals Bot v{bot_version}")
+        return
+
     setup_logging(level=args.log_level)
     log.info("startup", root=str(PROJECT_ROOT))
 
