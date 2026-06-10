@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -581,7 +581,6 @@ class SettingsUI:
             return
         
         # Create new exchange config
-        from src.data.models import ExchangeConfig
         new_ex = ExchangeConfig(
             id=exchange_id,
             name=exchange_id.capitalize() + " Futures",
@@ -605,7 +604,7 @@ class SettingsUI:
         # Save to persist
         try:
             self.manager.save(self.state.config)
-        except Exception as e:
+        except Exception:
             logger.exception("Failed to save after adding exchange")
         
         self._add_dialog.close()
@@ -788,7 +787,7 @@ class SettingsUI:
                 # Use timer to show notification in correct UI context
                 ui.timer(0.1, lambda: ui.notify("Showing demo data (network issue)", type="warning"), once=True)
             else:
-                ui.timer(0.1, lambda: ui.notify(f"Failed to refresh: {exc}", type="negative"), once=True)
+                ui.timer(0.1, lambda: ui.notify("Failed to refresh: network error", type="negative"), once=True)
 
     def _generate_realistic_signals(self, df_metrics: pd.DataFrame) -> list[Any]:
         """Generate realistic demo signals based on current market data."""
@@ -1143,10 +1142,11 @@ class SettingsUI:
         Returns:
             Formatted string like "In 5m", "In 2h 30m", "Now", or "---"
         """
+        from datetime import datetime, timezone
+        
         if dt is None:
             return "---"
         
-        from datetime import datetime, timezone
         now = datetime.now(timezone.utc)
         delta = dt - now
         total_seconds = int(delta.total_seconds())
@@ -1386,7 +1386,7 @@ class SettingsUI:
                                 "change": f"{e.from_value} → {e.to_value}",
                             }
                             for e in scale_events
-                        ]) as table:
+                        ]):
                             pass
                     else:
                         ui.label("No scale events").classes("text-caption text-grey p-2")

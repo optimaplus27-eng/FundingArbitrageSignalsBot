@@ -254,3 +254,11 @@ poetry run python main.py --run-once
 2. Add tests for new features
 3. Update documentation
 4. Commit messages: `type: description` (feat, fix, docs, etc.)
+5. **Before submitting code or pushing:**
+   - Run `poetry run ruff check` to fix linting issues
+   - Run `pytest tests/` to ensure all tests pass
+   - Fix all errors and warnings before committing
+6. **Before making any code changes:**
+   - Review existing code to understand architecture
+   - Ensure changes don't break working functionality
+   - Test changes thoroughly before pushing
