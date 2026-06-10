@@ -1295,10 +1295,6 @@ class SettingsUI:
         ui.notify("Метрики сброшены", type="positive")
         await self._refresh_metrics()
 
-    def _build_metrics_summary(self) -> None:
-        """Legacy method - kept for compatibility."""
-        pass
-
     def _refresh_symbols_display(self) -> None:
         """Обновить отображение символов в UI."""
         self._symbols_container.clear()
