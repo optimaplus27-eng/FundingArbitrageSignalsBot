@@ -165,13 +165,13 @@ class SettingsUI:
 
         # Exchange connections table with selection
         columns = [
+            {"name": "status", "label": "Status", "field": "status", "align": "center", "width": "60px"},
             {"name": "select", "label": "", "field": "select", "align": "center", "width": "40px", "sortable": False},
             {"name": "exchange", "label": "Exchange", "field": "exchange", "align": "left", "sortable": True},
             {"name": "api_mode", "label": "API", "field": "api_mode", "align": "center", "width": "80px"},
             {"name": "market_type", "label": "Market", "field": "market_type", "align": "center", "width": "80px"},
             {"name": "priority", "label": "Priority", "field": "priority", "align": "center", "sortable": True},
             {"name": "ws_concurrency", "label": "WS", "field": "ws_concurrency", "align": "center", "width": "60px"},
-            {"name": "status", "label": "Status", "field": "status", "align": "center", "width": "60px"},
         ]
 
         # Create table with selection
