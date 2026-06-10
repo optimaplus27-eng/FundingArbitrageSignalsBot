@@ -89,7 +89,10 @@ class RequestsFetcher:
                 base = symbol.split("/")[0]
                 
                 # Normalize for Binance (handles 1000XXX pattern)
-                market_symbol = self.normalize_symbol(base, "binance")
+                normalized = self.normalize_symbol(base, "binance")
+                
+                # Binance Futures requires symbol without slash: BTCUSDT
+                market_symbol = normalized + "USDT"
 
                 # Fetch funding rate
                 response = self._session.get(
@@ -132,7 +135,10 @@ class RequestsFetcher:
                 base = symbol.split("/")[0]
                 
                 # Normalize for Bybit (handles 1000XXX pattern + aliases)
-                bybit_symbol = self.normalize_symbol(base, "bybit")
+                normalized = self.normalize_symbol(base, "bybit")
+                
+                # Bybit requires symbol without slash: BTCUSDT
+                bybit_symbol = normalized + "USDT"
 
                 response = self._session.get(
                     f"{base_url}/v5/market/tickers",

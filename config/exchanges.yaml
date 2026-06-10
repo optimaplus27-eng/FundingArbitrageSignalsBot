@@ -1,42 +1,47 @@
 trade_amount_per_leg: 10000.0
 liquidity_threshold: 0.01
+top_n_signals: 10
 symbols:
 - BTC/USDT
 - ETH/USDT
 - SOL/USDT
 - XRP/USDT
 - DOGE/USDT
-- MBOX/USDT
-- HOME/USDT
-- MOVE/USDT
-- PORTAL/USDT
-- H/USDT
-- FIDA/USDT
-- IWM/USDT
-- ESPORTS/USDT
-- SKHYNIX/USDT
-- BEAT/USDT
-- 4/USDT
-- AERGO/USDT
-- GWEI/USDT
-- EVAA/USDT
-- BTW/USDT
-- ARIA/USDT
-- CELO/USDT
-- CHZ/USDT
-- GUN/USDT
-- LITE/USDT
-- MRVL/USDT
-- PHAROS/USDT
-- QCOM/USDT
-- AAOI/USDT
-- BMT/USDT
-- ENJ/USDT
-- IRYS/USDT
-- KAT/USDT
-- LYN/USDT
-- ME/USDT
-- PHA/USDT
+- ADA/USDT
+- AVAX/USDT
+- DOT/USDT
+- LINK/USDT
+- MATIC/USDT
+- UNI/USDT
+- ATOM/USDT
+- LTC/USDT
+- BCH/USDT
+- ALGO/USDT
+- FIL/USDT
+- AAVE/USDT
+- ETC/USDT
+- NEAR/USDT
+- APT/USDT
+- ARB/USDT
+- OP/USDT
+- INJ/USDT
+- SEI/USDT
+- SUI/USDT
+- TIA/USDT
+- RUNE/USDT
+- FTM/USDT
+- XTZ/USDT
+- SNX/USDT
+- PEPE/USDT
+- SHIB/USDT
+- FLR/USDT
+- QNT/USDT
+- MKR/USDT
+- LDO/USDT
+- GRT/USDT
+- STX/USDT
+- IMX/USDT
+- RNDR/USDT
 exchanges:
 - id: binance
   name: Binance
@@ -86,7 +91,7 @@ exchanges:
   symbol_format: USDT
 - id: okx
   name: OKX
-  enabled: false
+  enabled: true
   priority:
   - rest
   default_commission: 0.0001
@@ -104,7 +109,7 @@ exchanges:
   ws_backoff_base: 0.5
   ws_scale_up_threshold: 0.05
   ws_scale_down_idle: 5.0
-  symbol_format: -USDT-SWAP
+  symbol_format: -USDT
 notifications:
   telegram:
     enabled: true
