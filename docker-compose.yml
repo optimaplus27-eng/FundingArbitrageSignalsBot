@@ -1,0 +1,131 @@
+# =============================================================================
+# docker-compose.yml - Funding Arbitrage Signals Bot
+# =============================================================================
+# Simplified container orchestration with health checks and volume management
+# =============================================================================
+
+services:
+  # =============================================================================
+  # Main Application Service
+  # =============================================================================
+  funding-bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: final
+    container_name: funding-arbitrage-bot
+    restart: unless-stopped
+    
+    # Port mapping - UI accessible at http://localhost:8080
+    ports:
+      - "8080:8080"
+    
+    # Environment variables
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+      - TZ=UTC
+      # Optional: Telegram notifications
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      # Optional: Email notifications
+      - EMAIL_ENABLED=${EMAIL_ENABLED:-false}
+    
+    # Volumes for persistence
+    volumes:
+      # Configuration (read-write)
+      - ./config:/app/config:rw
+      # Data and signals (read-write)
+      - ./data:/app/data:rw
+      # Logs (read-write)
+      - ./logs:/app/logs:rw
+    
+    # Health check
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    
+    # Logging configuration
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    
+    # Network mode
+    networks:
+      - funding-network
+
+  # =============================================================================
+  # One-time CLI Run Service (for single cycle execution)
+  # =============================================================================
+  funding-bot-cli:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: final
+    container_name: funding-bot-cli
+    restart: "no"
+    
+    environment:
+      - PYTHONUNBUFFERED=1
+      - TZ=UTC
+    
+    volumes:
+      - ./config:/app/config:rw
+      - ./data:/app/data:rw
+      - ./logs:/app/logs:rw
+    
+    command: ["python", "main.py", "--run-once"]
+    
+    networks:
+      - funding-network
+
+  # =============================================================================
+  # Pre-flight Check Service
+  # =============================================================================
+  funding-bot-check:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: final
+    container_name: funding-bot-preflight
+    restart: "no"
+    
+    volumes:
+      - ./config:/app/config:rw
+      - ./data:/app/data:rw
+      - ./logs:/app/logs:rw
+    
+    command: ["python", "scripts/preflight_check.py"]
+    
+    networks:
+      - funding-network
+
+# =============================================================================
+# Network Configuration
+# =============================================================================
+networks:
+  funding-network:
+    driver: bridge
+    name: funding-bot-network
+
+# =============================================================================
+# Volume Definitions (optional, for external persistence)
+# =============================================================================
+volumes:
+  config:
+  data:
+  logs:

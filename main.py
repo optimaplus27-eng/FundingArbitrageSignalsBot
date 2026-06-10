@@ -144,5 +144,15 @@ def main() -> None:
     )
 
 
+def run_ui_main():
+    """Entry point for 'funding-bot-ui' command."""
+    main(run_mode="ui")
+
+
+def run_cli_main():
+    """Entry point for 'funding-bot-cli' command - single cycle."""
+    main(run_mode="once")
+
+
 if __name__ == "__main__":
     main()

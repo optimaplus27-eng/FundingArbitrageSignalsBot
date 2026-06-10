@@ -35,6 +35,11 @@ httpx = ">=0.27"
 requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"
 
+[tool.poetry.scripts]
+funding-bot = "main:main"
+funding-bot-ui = "main:run_ui_main"
+funding-bot-cli = "main:run_cli_main"
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]

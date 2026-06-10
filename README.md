@@ -10,7 +10,31 @@ Async funding-rate arbitrage signal generator (no trade execution).
 
 ## Quick Start
 
+### Option 1: Docker (Recommended for Production)
+
 ```bash
+# Build and run UI mode (http://localhost:8080)
+docker-compose up -d
+
+# Run single cycle (CLI mode)
+docker-compose run --rm funding-bot-cli
+
+# View logs
+docker-compose logs -f
+
+# Stop
+docker-compose down
+```
+
+**See [DOCKER_DEPLOYMENT.md](docs/DOCKER_DEPLOYMENT.md) for full Docker guide.**
+
+### Option 2: Local Installation
+
+```bash
+# Install dependencies
+pip install poetry
+poetry install
+
 # UI mode (http://localhost:8080)
 python main.py
 
@@ -25,6 +49,19 @@ pytest tests/ -q
 
 # Test arbitrage detection
 pytest tests/integration/test_arbitrage_demo.py -v -s
+```
+
+### Option 3: Console Commands (After poetry install)
+
+```bash
+# UI mode
+funding-bot
+
+# CLI mode - single cycle
+funding-bot-cli
+
+# Direct Python
+python main.py
 ```
 
 ### Project Rules
@@ -56,6 +93,8 @@ pytest tests/integration/test_arbitrage_demo.py -v -s
 ✅ **Web UI**: NiceGUI dashboard for settings + symbol management  
 ✅ **CSV Export**: Save signals to data/signals/  
 ✅ **Email/Telegram**: Alert notifications (configured in config/alerts.yaml)
+✅ **Docker Support**: Multi-stage build with pre-flight checks  
+✅ **CLI Commands**: `funding-bot`, `funding-bot-cli` for easy startup
 
 ## Example Arbitrage Signal
 
