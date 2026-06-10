@@ -24,7 +24,19 @@ from src import __version__ as bot_version
 
 log = structlog.get_logger(__name__)
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+
+def get_base_path() -> Path:
+    """Get base path for bundled application (PyInstaller) or development."""
+    if getattr(sys, 'frozen', False):
+        # Running as bundled executable (PyInstaller)
+        # type: ignore[attr-defined]
+        return Path(sys._MEIPASS)  # type: ignore
+    else:
+        # Running in development mode
+        return Path(__file__).resolve().parent
+
+
+PROJECT_ROOT = get_base_path()
 CONFIG_PATH = PROJECT_ROOT / "config" / "exchanges.yaml"
 ALERTS_PATH = PROJECT_ROOT / "config" / "alerts.yaml"
 
@@ -34,7 +46,7 @@ def run_env_check(*, ci_mode: bool = False) -> int:
     cmd = [sys.executable, str(PROJECT_ROOT / "scripts" / "check_env.py")]
     if ci_mode:
         cmd.append("--ci-mode")
-    result = subprocess.run(cmd, cwd=PROJECT_ROOT, check=False)
+    subprocess.run(cmd, cwd=PROJECT_ROOT, check=False)  # noqa: F841
     # Ignore exit code - allow startup even if env check fails
     return 0
 
@@ -146,12 +158,14 @@ def main() -> None:
 
 def run_ui_main():
     """Entry point for 'funding-bot-ui' command."""
-    main(run_mode="ui")
+    main()
 
 
 def run_cli_main():
     """Entry point for 'funding-bot-cli' command - single cycle."""
-    main(run_mode="once")
+    # Parse args manually for CLI mode
+    sys.argv = [sys.argv[0], '--run-once']
+    main()
 
 
 if __name__ == "__main__":
