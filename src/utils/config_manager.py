@@ -19,6 +19,7 @@ class AppConfig(BaseModel):
     top_n_signals: int = Field(default=10, ge=1, le=10)
     symbols: list[str] = Field(default_factory=lambda: list(DEFAULT_SYMBOLS))
     exchanges: list[ExchangeConfig] = Field(default_factory=list)
+    notifications: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("symbols")
     @classmethod

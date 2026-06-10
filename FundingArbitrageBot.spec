@@ -42,7 +42,7 @@ exe = EXE(
     pyz,
     a.scripts,
     [],
-    exclude_binaries=True,
+    exclude_binaries=False,
     name='FundingArbitrageBot',
     debug=False,
     bootloader_ignore_signals=False,
@@ -55,17 +55,6 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=None,
-)
-
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.zipfiles,
-    a.datas,
-    strip=False,
-    upx=True,
-    upx_exclude=[],
-    name='FundingArbitrageBot',
 )
 pyz = PYZ(a.pure)
 
