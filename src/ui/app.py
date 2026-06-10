@@ -1205,6 +1205,18 @@ class SettingsUI:
             "Введите тикер монеты (BTC, ETH, SOL и т.д.) — /USDT добавляется автоматически"
         ).classes("text-caption text-grey")
 
+        # Форма добавления нового символа (наверху)
+        ui.label("Добавить новый символ:").classes("text-subtitle2 q-mt-md")
+        with ui.row().classes("w-full gap-2 q-mb-md"):
+            self._new_symbol_input = ui.input(
+                label="Тикер монеты",
+                placeholder="BTC",
+            ).classes("flex-grow")
+            ui.button(
+                "➕ Добавить",
+                on_click=self._add_symbol,
+            ).props("color=positive")
+
         # Кнопка автодобавления
         with ui.row().classes("q-mb-md gap-2"):
             ui.button(
@@ -1214,22 +1226,10 @@ class SettingsUI:
             ui.label("Добавит популярные монеты из Binance/Bybit/OKX").classes("text-caption text-grey self-center")
 
         # Текущие символы
+        ui.separator()
         ui.label("Текущие символы:").classes("text-subtitle2 q-mt-md")
         self._symbols_container = ui.column().classes("w-full gap-2")
         self._refresh_symbols_display()
-
-        # Форма добавления нового символа
-        ui.separator()
-        ui.label("Добавить новый символ:").classes("text-subtitle2 q-mt-md")
-        with ui.row().classes("w-full gap-2"):
-            self._new_symbol_input = ui.input(
-                label="Тикер монеты",
-                placeholder="BTC",
-            ).classes("flex-grow")
-            ui.button(
-                "➕ Добавить",
-                on_click=self._add_symbol,
-            ).props("color=positive")
 
     def _build_notifications_panel(self) -> None:
         """Notifications tab: Telegram and Email configuration."""
