@@ -149,7 +149,6 @@ def check_environment_variable(var_name: str, required: bool = False) -> CheckRe
 
 def check_api_credentials() -> CheckResult:
     """Check if at least one exchange has API credentials."""
-    import os
     import yaml
     
     config_path = Path("config/exchanges.yaml")
