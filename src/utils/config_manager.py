@@ -16,6 +16,7 @@ class AppConfig(BaseModel):
 
     trade_amount_per_leg: float = Field(default=10000.0, gt=0.0)
     liquidity_threshold: float = Field(default=0.1, ge=0.0)
+    top_n_signals: int = Field(default=10, ge=1, le=10)
     symbols: list[str] = Field(default_factory=lambda: list(DEFAULT_SYMBOLS))
     exchanges: list[ExchangeConfig] = Field(default_factory=list)
 

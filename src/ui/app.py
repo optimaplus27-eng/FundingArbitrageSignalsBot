@@ -621,13 +621,25 @@ class SettingsUI:
         pass
             
     def _build_home_panel(self) -> None:
-        """Home tab: Top 10 arbitrage opportunities by PNL."""
+        """Home tab: Top N arbitrage opportunities by PNL."""
         with ui.row().classes("items-center gap-2"):
             ui.label("📊 Top Arbitrage Opportunities").classes("text-h5")
             ui.label(f"v{bot_version}").classes("text-caption text-grey self-start")
         
+        # Settings row with top_n selector
+        with ui.row().classes("items-center gap-4 q-mb-md"):
+            ui.label("Number of signals:").classes("text-caption text-grey")
+            self._top_n_selector = ui.select(
+                options=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+                value=self.state.config.top_n_signals,
+                label="Top N",
+                on_change=self._on_top_n_change,
+            ).classes("w-32")
+            ui.label("Sort by:").classes("text-caption text-grey")
+            self._sort_by_funding = ui.checkbox("Next funding first", on_change=self._on_sort_change)
+        
         ui.label(
-            "Top 10 coins ranked by net profit across all exchanges. Click Refresh to update."
+            "Signals ranked by PNL. Sorted by next funding time (within 1h) or PNL."
         ).classes("text-caption text-grey q-mb-md")
 
         # Summary cards
@@ -653,13 +665,13 @@ class SettingsUI:
             ui.button("📥 Export CSV", on_click=self._export_csv).props("color=secondary")
             ui.label("Next auto-refresh: :55 every hour").classes("text-caption text-grey self-center")
 
-        # Table with arbitrage signals
+        # Table with arbitrage signals - updated columns for funding time
         columns = [
             {"name": "symbol", "label": "Symbol", "field": "symbol", "align": "left", "sortable": True},
             {"name": "long_exchange", "label": "Long (Buy)", "field": "long_exchange", "align": "center", "sortable": True},
-            {"name": "long_funding", "label": "Long Funding", "field": "long_funding", "align": "center", "sortable": True},
+            {"name": "long_funding_in", "label": "Long Funding In", "field": "long_funding_in", "align": "center", "sortable": True},
             {"name": "short_exchange", "label": "Short (Sell)", "field": "short_exchange", "align": "center", "sortable": True},
-            {"name": "short_funding", "label": "Short Funding", "field": "short_funding", "align": "center", "sortable": True},
+            {"name": "short_funding_in", "label": "Short Funding In", "field": "short_funding_in", "align": "center", "sortable": True},
             {"name": "spread", "label": "Spread", "field": "spread", "align": "right", "sortable": True},
             {"name": "net_profit", "label": "Net Profit", "field": "net_profit", "align": "right", "sortable": True},
             {"name": "pnl_pct", "label": "ROI", "field": "pnl_pct", "align": "right", "sortable": True},
@@ -668,8 +680,24 @@ class SettingsUI:
 
         self._home_table = ui.table(columns=columns, rows=[]).classes("w-full")
 
+    def _on_top_n_change(self, e) -> None:
+        """Handle top_n selection change."""
+        value = int(e.args) if e.args else 10
+        self.state.config = self.state.config.model_copy(update={"top_n_signals": value})
+        try:
+            self.manager.save(self.state.config)
+        except Exception as exc:
+            logger.warning("Failed to save top_n", extra={"error": str(exc)})
+        # Refresh data with new top_n
+        asyncio.create_task(self._refresh_home_data())
+
+    def _on_sort_change(self, e) -> None:
+        """Handle sort by funding change."""
+        # Refresh data with new sort order
+        asyncio.create_task(self._refresh_home_data())
+
     async def _refresh_home_data(self) -> None:
-        """Fetch and display top 10 arbitrage signals."""
+        """Fetch and display top N arbitrage signals sorted by funding time or PNL."""
         if self.adapter is None:
             ui.notify("Adapter not configured", type="warning")
             return
@@ -713,41 +741,42 @@ class SettingsUI:
             df = normalize_and_group(df)
             df_metrics = calculate_metrics(df)
 
-            # Generate top 10 signals
+            # Generate signals with configured top_n
+            top_n = cfg.top_n_signals
             engine = SignalEngine(
                 SignalEngineConfig(
                     trade_amount_per_leg=cfg.trade_amount_per_leg,
                     liquidity_threshold=cfg.liquidity_threshold,
-                    top_n=10,
+                    top_n=top_n,
                 )
             )
             active_ids = [ex.id for ex in cfg.exchanges if ex.enabled]
             all_signals = engine.generate_signals(df_metrics, active_exchange_ids=active_ids)
 
-            # Use all signals
-            filtered_signals = all_signals
+            # Sort signals: first by next funding time (within 1h), then by PNL
+            sorted_signals = self._sort_signals_by_funding_and_pnl(all_signals)
             
             # Convert to table rows
             self._home_data = [
                 {
                     "symbol": sig.symbol,
                     "long_exchange": sig.leg_long_exchange.upper(),
-                    "long_funding": f"{self._format_funding_interval(sig.funding_interval_minutes)}\n{self._format_next_funding(sig.next_funding_long_time)}",
+                    "long_funding_in": self._format_time_to_funding(sig.next_funding_long_time),
                     "short_exchange": sig.leg_short_exchange.upper(),
-                    "short_funding": f"{self._format_funding_interval(sig.funding_interval_minutes)}\n{self._format_next_funding(sig.next_funding_short_time)}",
+                    "short_funding_in": self._format_time_to_funding(sig.next_funding_short_time),
                     "spread": f"{sig.spread_fund * 100:.4f}%",
                     "net_profit": f"${sig.net_profit:.2f}",
                     "pnl_pct": f"{sig.pnl_pct * 100:.2f}%",
                     "liquidity": f"{sig.liquidity_score:.2f}",
                     "_signal": sig,  # Keep for filtering display
                 }
-                for sig in filtered_signals
+                for sig in sorted_signals
             ]
 
             self._update_home_table(self._home_data)
-            self._update_summary_cards(filtered_signals)
+            self._update_summary_cards(sorted_signals)
             
-            ui.notify(f"Showing {len(filtered_signals)} arbitrage signals", type="info" if filtered_signals else "warning")
+            ui.notify(f"Showing {len(sorted_signals)} arbitrage signals", type="info" if sorted_signals else "warning")
 
         except Exception as exc:
             logger.warning("home_refresh_failed", extra={"error": str(exc)})
@@ -967,9 +996,9 @@ class SettingsUI:
             {
                 "symbol": "BTC/USDT",
                 "long_exchange": "BYBIT",
-                "long_funding": "8h\nIn 7h 45m",
+                "long_funding_in": "In 7h 45m",
                 "short_exchange": "BINANCE",
-                "short_funding": "8h\nIn 7h 50m",
+                "short_funding_in": "In 7h 50m",
                 "spread": "0.0150%",
                 "net_profit": "$2.00",
                 "pnl_pct": "1.00%",
@@ -978,9 +1007,9 @@ class SettingsUI:
             {
                 "symbol": "ETH/USDT",
                 "long_exchange": "BYBIT",
-                "long_funding": "8h\nIn 7h 45m",
+                "long_funding_in": "In 7h 45m",
                 "short_exchange": "BINANCE",
-                "short_funding": "8h\nIn 7h 50m",
+                "short_funding_in": "In 7h 50m",
                 "spread": "0.0070%",
                 "net_profit": "$1.00",
                 "pnl_pct": "0.50%",
@@ -1058,6 +1087,81 @@ class SettingsUI:
         except Exception as exc:
             logger.error("export_failed", extra={"error": str(exc)})
             ui.notify(f"Export failed: {exc}", type="negative")
+
+    def _sort_signals_by_funding_and_pnl(self, signals: list[Any]) -> list[Any]:
+        """Sort signals: first by next funding time (within 1h), then by PNL.
+        
+        Args:
+            signals: List of ArbitrageSignal objects
+            
+        Returns:
+            Sorted list with signals having funding within 1h first, then by PNL
+        """
+        from datetime import datetime, timezone, timedelta
+        
+        if not signals:
+            return []
+        
+        now = datetime.now(timezone.utc)
+        cutoff = now + timedelta(hours=1)
+        
+        # Separate signals into two groups
+        soon_funding = []
+        later_funding = []
+        
+        for sig in signals:
+            next_long = getattr(sig, 'next_funding_long_time', None)
+            next_short = getattr(sig, 'next_funding_short_time', None)
+            
+            # Check if either side has funding within 1h
+            has_soon_funding = False
+            if next_long is not None and next_long <= cutoff:
+                has_soon_funding = True
+            if next_short is not None and next_short <= cutoff:
+                has_soon_funding = True
+            
+            if has_soon_funding:
+                soon_funding.append(sig)
+            else:
+                later_funding.append(sig)
+        
+        # Sort each group by PNL (descending)
+        soon_funding.sort(key=lambda s: s.net_profit, reverse=True)
+        later_funding.sort(key=lambda s: s.net_profit, reverse=True)
+        
+        # Combine: soon funding first, then later
+        return soon_funding + later_funding
+
+    def _format_time_to_funding(self, dt: datetime | None) -> str:
+        """Format time until next funding in human-readable format.
+        
+        Args:
+            dt: Next funding time or None
+            
+        Returns:
+            Formatted string like "In 5m", "In 2h 30m", "Now", or "---"
+        """
+        if dt is None:
+            return "---"
+        
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        delta = dt - now
+        total_seconds = int(delta.total_seconds())
+        
+        if total_seconds <= 0:
+            return "Now"
+        elif total_seconds < 60:
+            return f"In {total_seconds}s"
+        elif total_seconds < 3600:
+            minutes = total_seconds // 60
+            return f"In {minutes}m"
+        else:
+            hours = total_seconds // 3600
+            minutes = (total_seconds % 3600) // 60
+            if minutes > 0:
+                return f"In {hours}h {minutes}m"
+            return f"In {hours}h"
 
     @staticmethod
     def _format_funding_interval(minutes: int) -> str:
