@@ -6,10 +6,8 @@ Validates all dependencies, configurations, and environment before starting the 
 
 from __future__ import annotations
 
-import os
 import sys
 import importlib.util
-import json
 from pathlib import Path
 from typing import NamedTuple
 
@@ -91,6 +89,8 @@ def check_config_file(file_path: str) -> CheckResult:
 
 def check_directory(dir_path: str, writable: bool = False) -> CheckResult:
     """Check if directory exists and is writable."""
+    import os
+    
     path = Path(dir_path)
     exists = path.exists()
     
@@ -106,7 +106,7 @@ def check_directory(dir_path: str, writable: bool = False) -> CheckResult:
                 f"Cannot create: {e}",
                 critical=True
             )
-    
+        
     if writable:
         writable_check = os.access(dir_path, os.W_OK)
         return CheckResult(
@@ -115,7 +115,7 @@ def check_directory(dir_path: str, writable: bool = False) -> CheckResult:
             "Writable" if writable_check else "Not writable",
             critical=True
         )
-    
+        
     return CheckResult(
         f"Directory: {dir_path}",
         True,
@@ -127,6 +127,7 @@ def check_directory(dir_path: str, writable: bool = False) -> CheckResult:
 def check_environment_variable(var_name: str, required: bool = False) -> CheckResult:
     """Check if environment variable is set."""
     import os
+    
     value = os.getenv(var_name)
     exists = value is not None
     
@@ -206,8 +207,6 @@ def check_api_credentials() -> CheckResult:
 
 def run_all_checks() -> tuple[bool, list[CheckResult]]:
     """Run all pre-flight checks."""
-    import os
-    
     results = []
     
     # Python environment
@@ -252,7 +251,7 @@ def run_all_checks() -> tuple[bool, list[CheckResult]]:
     )
 
 
-def print_summary(all_passed: bool, results: list[CheckResult]) -> None:
+def print_summary(all_passed: bool, results: list[CheckResult]) -> bool:
     """Print summary of all checks."""
     print_header("Summary")
     
@@ -280,7 +279,7 @@ def print_summary(all_passed: bool, results: list[CheckResult]) -> None:
     return True
 
 
-def main():
+def main() -> None:
     """Main entry point."""
     print(f"\n{Colors.BOLD}Pre-flight Checks - Funding Arbitrage Bot{Colors.END}")
     print("Checking environment before container startup...\n")
