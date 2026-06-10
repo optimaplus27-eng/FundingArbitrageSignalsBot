@@ -170,6 +170,66 @@ python scripts/add_coinglass_symbols.py
 3. **Update symbols regularly** using auto-discovery script
 4. **Check OKX whitelist** before adding new symbols
 5. **Keep config in sync** with exchange API changes
+6. **When adding a new exchange:**
+   - Execute API test to verify connectivity
+   - Test symbol normalization for each symbol
+   - Verify API key permissions (Read access required)
+   - Run `scripts/test_api_fetch.py` with real credentials
+   - Confirm all symbols return valid data before enabling in production
+
+## Adding New Exchange
+
+### Step-by-Step Guide
+
+1. **Add exchange configuration** to `config/exchanges.yaml`:
+```yaml
+- id: newexchange
+  name: New Exchange
+  enabled: false  # Start disabled until tested
+  priority:
+  - rest
+  - websocket
+  default_commission: 0.0005
+  api_key: your_api_key
+  api_secret: your_api_secret
+  api_passphrase: your_passphrase  # If required
+  market_type: futures
+  symbol_format: YOUR_FORMAT  # e.g., USDT, /USDT, -USDT-SWAP
+  ws_dynamic: true
+  ...
+```
+
+2. **Implement fetcher** in `src/data/requests_fetcher.py`:
+```python
+def _fetch_newexchange(self, symbols: list[str]) -> list[NormalizedFundingData]:
+    """Fetch funding rates from New Exchange API."""
+    # ... implementation ...
+```
+
+3. **Test API connectivity:**
+```powershell
+# Run diagnostic test
+poetry run python scripts/test_api_fetch.py
+
+# Expected output:
+# NewExchange: [OK]
+```
+
+4. **Test symbol normalization:**
+   - Verify each symbol converts correctly to exchange format
+   - Check for 1000XXX leverage token pattern compatibility
+   - Test with at least 3 symbols (BTC, ETH, one altcoin)
+
+5. **Enable exchange** after successful testing:
+```yaml
+enabled: true  # Change from false to true
+```
+
+6. **Monitor first production run:**
+```powershell
+# Watch logs for errors
+poetry run python main.py --run-once
+```
 
 ## Troubleshooting
 
