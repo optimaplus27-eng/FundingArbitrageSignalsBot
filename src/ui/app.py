@@ -776,7 +776,8 @@ class SettingsUI:
             self._update_home_table(self._home_data)
             self._update_summary_cards(sorted_signals)
             
-            ui.notify(f"Showing {len(sorted_signals)} arbitrage signals", type="info" if sorted_signals else "warning")
+            # Use timer to show notification in correct UI context
+            ui.timer(0.1, lambda: ui.notify(f"Showing {len(sorted_signals)} arbitrage signals", type="info" if sorted_signals else "warning"), once=True)
 
         except Exception as exc:
             logger.warning("home_refresh_failed", extra={"error": str(exc)})
@@ -784,9 +785,10 @@ class SettingsUI:
             demo_signals = self._generate_demo_signals()
             if demo_signals:
                 self._update_home_table(demo_signals)
-                ui.notify("Showing demo data (network issue)", type="warning")
+                # Use timer to show notification in correct UI context
+                ui.timer(0.1, lambda: ui.notify("Showing demo data (network issue)", type="warning"), once=True)
             else:
-                ui.notify(f"Failed to refresh: {exc}", type="negative")
+                ui.timer(0.1, lambda: ui.notify(f"Failed to refresh: {exc}", type="negative"), once=True)
 
     def _generate_realistic_signals(self, df_metrics: pd.DataFrame) -> list[Any]:
         """Generate realistic demo signals based on current market data."""
@@ -1066,7 +1068,7 @@ class SettingsUI:
         from src.output.csv_exporter import CsvExporter
         
         if not self._home_data:
-            ui.notify("No data to export", type="warning")
+            ui.timer(0.1, lambda: ui.notify("No data to export", type="warning"), once=True)
             return
         
         try:
@@ -1078,15 +1080,15 @@ class SettingsUI:
                     signals.append(sig)
             
             if not signals:
-                ui.notify("No valid signals to export", type="warning")
+                ui.timer(0.1, lambda: ui.notify("No valid signals to export", type="warning"), once=True)
                 return
             
             exporter = CsvExporter()
             path = exporter.export(signals)
-            ui.notify(f"Exported to {path.name} (overwrites previous)", type="positive")
+            ui.timer(0.1, lambda p=path: ui.notify(f"Exported to {p.name} (overwrites previous)", type="positive"), once=True)
         except Exception as exc:
             logger.error("export_failed", extra={"error": str(exc)})
-            ui.notify(f"Export failed: {exc}", type="negative")
+            ui.timer(0.1, lambda e=exc: ui.notify(f"Export failed: {e}", type="negative"), once=True)
 
     def _sort_signals_by_funding_and_pnl(self, signals: list[Any]) -> list[Any]:
         """Sort signals: first by next funding time (within 1h), then by PNL.
@@ -1312,10 +1314,10 @@ class SettingsUI:
             }
             
             self.manager.save(cfg)
-            ui.notify("Notification settings saved", type="positive")
+            ui.timer(0.1, lambda: ui.notify("Notification settings saved", type="positive"), once=True)
         except Exception as exc:
             logger.error(f"Failed to save notification settings: {exc}")
-            ui.notify(f"Failed to save settings: {exc}", type="negative")
+            ui.timer(0.1, lambda e=exc: ui.notify(f"Failed to save settings: {e}", type="negative"), once=True)
 
     def _build_metrics_panel(self) -> None:
         ui.label("📈 Метрики и диагностика").classes("text-h5 q-mb-md")
@@ -1396,7 +1398,7 @@ class SettingsUI:
         """Reset all metrics."""
         metrics = get_metrics()
         await metrics.reset()
-        ui.notify("Метрики сброшены", type="positive")
+        ui.timer(0.1, lambda: ui.notify("Метрики сброшены", type="positive"), once=True)
         await self._refresh_metrics()
 
     def _refresh_symbols_display(self) -> None:
@@ -1420,19 +1422,19 @@ class SettingsUI:
         """Добавить новый символ в конфигурацию."""
         ticker = self._new_symbol_input.value.strip().upper()
         if not ticker:
-            ui.notify("Введите тикер", type="warning")
+            ui.timer(0.1, lambda: ui.notify("Введите тикер", type="warning"), once=True)
             return
         
         # Валидация: только буквы и цифры
         if not ticker.isalnum():
-            ui.notify("Используйте только буквы и цифры (например: BTC)", type="warning")
+            ui.timer(0.1, lambda: ui.notify("Используйте только буквы и цифры (например: BTC)", type="warning"), once=True)
             return
         
         # Автоматически добавляем /USDT
         symbol = f"{ticker}/USDT"
         
         if symbol in self.state.config.symbols:
-            ui.notify(f"Символ {symbol} уже добавлен", type="warning")
+            ui.timer(0.1, lambda s=symbol: ui.notify(f"Символ {s} уже добавлен", type="warning"), once=True)
             return
         
         # Добавить символ
@@ -1443,10 +1445,10 @@ class SettingsUI:
             self.state.config = new_config
             self._new_symbol_input.set_value("")
             self._refresh_symbols_display()
-            ui.notify(f"Символ {symbol} добавлен", type="positive")
+            ui.timer(0.1, lambda s=symbol: ui.notify(f"Символ {s} добавлен", type="positive"), once=True)
         except (OSError, ValueError) as exc:
             logger.exception("Failed to add symbol")
-            ui.notify(f"Ошибка: {exc}", type="negative")
+            ui.timer(0.1, lambda e=exc: ui.notify(f"Ошибка: {e}", type="negative"), once=True)
 
     async def _remove_symbol(self, symbol: str) -> None:
         """Удалить символ из конфигурации."""
@@ -1456,10 +1458,10 @@ class SettingsUI:
             self.manager.save(new_config)
             self.state.config = new_config
             self._refresh_symbols_display()
-            ui.notify(f"Символ {symbol} удалён", type="positive")
+            ui.timer(0.1, lambda s=symbol: ui.notify(f"Символ {s} удалён", type="positive"), once=True)
         except (OSError, ValueError) as exc:
             logger.exception("Failed to remove symbol")
-            ui.notify(f"Ошибка: {exc}", type="negative")
+            ui.timer(0.1, lambda e=exc: ui.notify(f"Ошибка: {e}", type="negative"), once=True)
 
     async def _auto_add_symbols(self) -> None:
         """Automatically add top 10 symbols by PNL."""
@@ -1487,15 +1489,15 @@ class SettingsUI:
             self._refresh_symbols_display()
             
             if added_symbols:
-                ui.notify(f"Added {len(added_symbols)} top symbols by PNL", type="positive")
+                ui.timer(0.1, lambda n=len(added_symbols): ui.notify(f"Added {n} top symbols by PNL", type="positive"), once=True)
             else:
-                ui.notify("No new symbols to add", type="info")
+                ui.timer(0.1, lambda: ui.notify("No new symbols to add", type="info"), once=True)
                 
         except subprocess.TimeoutExpired:
-            ui.notify("Timeout fetching symbols", type="warning")
+            ui.timer(0.1, lambda: ui.notify("Timeout fetching symbols", type="warning"), once=True)
         except Exception as exc:
             logger.exception("Auto-add failed")
-            ui.notify(f"Error: {exc}", type="negative")
+            ui.timer(0.1, lambda e=exc: ui.notify(f"Error: {e}", type="negative"), once=True)
 
     def _indicator_for(self, exchange_id: str) -> str:
         return self.state.source_indicators.get(exchange_id, "🔴")
@@ -1509,27 +1511,27 @@ class SettingsUI:
         self.state.set_trade_amount(amount)
         try:
             self.manager.update_trade_amount(amount)
-            ui.notify(f"trade_amount_per_leg обновлён: {amount:.2f} USDT", type="positive")
+            ui.timer(0.1, lambda a=amount: ui.notify(f"trade_amount_per_leg обновлён: {a:.2f} USDT", type="positive"), once=True)
         except (OSError, ValueError) as exc:
             logger.exception("Failed to persist trade amount")
-            ui.notify(f"Ошибка сохранения: {exc}", type="negative")
+            ui.timer(0.1, lambda e=exc: ui.notify(f"Ошибка сохранения: {e}", type="negative"), once=True)
         
     async def _save_connections(self) -> None:
         """Save connection settings."""
         try:
             self.manager.save(self.state.config)
-            ui.notify("Connection settings saved to config/exchanges.yaml", type="positive")
+            ui.timer(0.1, lambda: ui.notify("Connection settings saved to config/exchanges.yaml", type="positive"), once=True)
         except Exception as exc:
             logger.exception("Save connections failed")
-            ui.notify(f"Error saving: {exc}", type="negative")
+            ui.timer(0.1, lambda e=exc: ui.notify(f"Error saving: {e}", type="negative"), once=True)
 
     async def _test_connections_all(self) -> None:
         """Test all exchange connections."""
         if self.adapter is None:
-            ui.notify("Adapter not configured", type="warning")
+            ui.timer(0.1, lambda: ui.notify("Adapter not configured", type="warning"), once=True)
             return
         
-        ui.notify("Testing connections...", type="info")
+        ui.timer(0.1, lambda: ui.notify("Testing connections...", type="info"), once=True)
         for ex in self.state.config.exchanges:
             if not ex.enabled:
                 continue
@@ -1540,7 +1542,7 @@ class SettingsUI:
                 self.state.source_indicators[ex.id] = "🔴"
                 logger.warning("test_connection_failed", extra={"exchange": ex.id, "error": str(exc)})
         
-        ui.notify("Connection test completed", type="positive")
+        ui.timer(0.1, lambda: ui.notify("Connection test completed", type="positive"), once=True)
 
     def _refresh_connections_status(self) -> None:
         """Refresh connection status indicators in the UI."""
