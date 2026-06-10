@@ -1251,6 +1251,37 @@ class SettingsUI:
             ).classes("q-mb-md")
             self._telegram_enabled_checkbox.on("update:model-value", self._save_notification_settings)
             
+            # Telegram Bot Token
+            bot_token = self._get_notification_setting("telegram", "bot_token", "")
+            self._telegram_bot_token_input = ui.input(
+                label="Bot Token",
+                placeholder="123456789:ABCdefGHIjklMNOpqrsTUVwxyz",
+                value=bot_token,
+                password=True,
+                password_toggle_button=True
+            ).classes("w-full q-mb-md")
+            self._telegram_bot_token_input.on("update:model-value", self._save_notification_settings)
+            
+            # Telegram Chat ID
+            chat_id = self._get_notification_setting("telegram", "chat_id", "")
+            self._telegram_chat_id_input = ui.input(
+                label="Chat ID",
+                placeholder="8037233474",
+                value=chat_id,
+                type="number"
+            ).classes("w-full q-mb-md")
+            self._telegram_chat_id_input.on("update:model-value", self._save_notification_settings)
+            
+            # Telegram Max Signals Per Message
+            max_signals = self._get_notification_setting("telegram", "max_signals_per_message", 5)
+            self._telegram_max_signals_input = ui.number(
+                label="Max Signals Per Message",
+                value=max_signals,
+                min=1,
+                max=10
+            ).classes("w-full max-w-xs q-mb-md")
+            self._telegram_max_signals_input.on("update:model-value", self._save_notification_settings)
+            
             # Telegram info
             with ui.row().classes("items-center gap-2 text-caption text-grey"):
                 ui.icon("info", size="sm")
@@ -1272,20 +1303,79 @@ class SettingsUI:
             ).classes("q-mb-md")
             self._email_enabled_checkbox.on("update:model-value", self._save_notification_settings)
             
+            # SMTP Server
+            smtp_server = self._get_notification_setting("email", "smtp_server", "smtp.gmail.com")
+            self._email_smtp_server_input = ui.input(
+                label="SMTP Server",
+                placeholder="smtp.gmail.com",
+                value=smtp_server
+            ).classes("w-full q-mb-md")
+            self._email_smtp_server_input.on("update:model-value", self._save_notification_settings)
+            
+            # SMTP Port
+            smtp_port = self._get_notification_setting("email", "smtp_port", 587)
+            self._email_smtp_port_input = ui.number(
+                label="SMTP Port",
+                value=smtp_port,
+                min=1,
+                max=65535
+            ).classes("w-full max-w-xs q-mb-md")
+            self._email_smtp_port_input.on("update:model-value", self._save_notification_settings)
+            
+            # Sender Email
+            sender_email = self._get_notification_setting("email", "sender_email", "")
+            self._email_sender_email_input = ui.input(
+                label="Sender Email",
+                placeholder="your_email@gmail.com",
+                value=sender_email
+            ).classes("w-full q-mb-md")
+            self._email_sender_email_input.on("update:model-value", self._save_notification_settings)
+            
+            # Sender Password (App Password)
+            sender_password = self._get_notification_setting("email", "sender_password", "")
+            self._email_sender_password_input = ui.input(
+                label="Sender Password (App Password)",
+                placeholder="Your Gmail App Password",
+                value=sender_password,
+                password=True,
+                password_toggle_button=True
+            ).classes("w-full q-mb-md")
+            self._email_sender_password_input.on("update:model-value", self._save_notification_settings)
+            
+            # Recipient Email
+            recipient_email = self._get_notification_setting("email", "recipient_email", "")
+            self._email_recipient_email_input = ui.input(
+                label="Recipient Email",
+                placeholder="recipient@example.com",
+                value=recipient_email
+            ).classes("w-full q-mb-md")
+            self._email_recipient_email_input.on("update:model-value", self._save_notification_settings)
+            
+            # Subject Prefix
+            subject_prefix = self._get_notification_setting("email", "subject_prefix", "[Funding Arbitrage]")
+            self._email_subject_prefix_input = ui.input(
+                label="Subject Prefix",
+                placeholder="[Funding Arbitrage]",
+                value=subject_prefix
+            ).classes("w-full q-mb-md")
+            self._email_subject_prefix_input.on("update:model-value", self._save_notification_settings)
+            
             # Email info
             with ui.row().classes("items-center gap-2 text-caption text-grey"):
                 ui.icon("info", size="sm")
-                ui.label("Configure SMTP settings in config/alerts.yaml").classes("")
+                ui.label("For Gmail, use App Password instead of regular password").classes("")
 
-    def _get_notification_setting(self, channel: str, key: str) -> bool:
+    def _get_notification_setting(self, channel: str, key: str, default: Any = None) -> Any:
         """Get notification setting from config."""
         try:
             cfg = self.manager.load()
             notifications = getattr(cfg, 'notifications', {})
             channel_cfg = notifications.get(channel, {})
-            return channel_cfg.get(key, False)
+            if default is None:
+                return channel_cfg.get(key, False)
+            return channel_cfg.get(key, default)
         except Exception:
-            return False
+            return default if default is not None else False
 
     def _save_notification_settings(self, e=None) -> None:
         """Save notification settings to config."""
@@ -1297,20 +1387,20 @@ class SettingsUI:
             # Save Telegram settings
             cfg.notifications['telegram'] = {
                 'enabled': self._telegram_enabled_checkbox.value if hasattr(self, '_telegram_enabled_checkbox') else False,
-                'bot_token': cfg.notifications.get('telegram', {}).get('bot_token', ''),
-                'chat_id': cfg.notifications.get('telegram', {}).get('chat_id', ''),
-                'max_signals_per_message': cfg.notifications.get('telegram', {}).get('max_signals_per_message', 5),
+                'bot_token': self._telegram_bot_token_input.value if hasattr(self, '_telegram_bot_token_input') else '',
+                'chat_id': self._telegram_chat_id_input.value if hasattr(self, '_telegram_chat_id_input') else '',
+                'max_signals_per_message': int(self._telegram_max_signals_input.value) if hasattr(self, '_telegram_max_signals_input') and self._telegram_max_signals_input.value else 5,
             }
             
             # Save Email settings
             cfg.notifications['email'] = {
                 'enabled': self._email_enabled_checkbox.value if hasattr(self, '_email_enabled_checkbox') else False,
-                'smtp_server': cfg.notifications.get('email', {}).get('smtp_server', 'smtp.gmail.com'),
-                'smtp_port': cfg.notifications.get('email', {}).get('smtp_port', 587),
-                'sender_email': cfg.notifications.get('email', {}).get('sender_email', ''),
-                'sender_password': cfg.notifications.get('email', {}).get('sender_password', ''),
-                'recipient_email': cfg.notifications.get('email', {}).get('recipient_email', ''),
-                'subject_prefix': cfg.notifications.get('email', {}).get('subject_prefix', '[Funding Arbitrage]'),
+                'smtp_server': self._email_smtp_server_input.value if hasattr(self, '_email_smtp_server_input') else 'smtp.gmail.com',
+                'smtp_port': int(self._email_smtp_port_input.value) if hasattr(self, '_email_smtp_port_input') and self._email_smtp_port_input.value else 587,
+                'sender_email': self._email_sender_email_input.value if hasattr(self, '_email_sender_email_input') else '',
+                'sender_password': self._email_sender_password_input.value if hasattr(self, '_email_sender_password_input') else '',
+                'recipient_email': self._email_recipient_email_input.value if hasattr(self, '_email_recipient_email_input') else '',
+                'subject_prefix': self._email_subject_prefix_input.value if hasattr(self, '_email_subject_prefix_input') else '[Funding Arbitrage]',
             }
             
             self.manager.save(cfg)
