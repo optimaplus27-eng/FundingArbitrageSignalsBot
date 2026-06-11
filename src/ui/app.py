@@ -66,6 +66,7 @@ class SettingsUI:
         self._home_data: list[dict[str, Any]] = []
         self._auto_refresh_timer: ui.timer | None = None
         self._selected_exchange_id: str | None = None
+        self._logs: list[dict] = []
         # Connections panel
         self._connections_ui: Any = None
         self._connection_priority_inputs: dict[str, list[ui.select]] = {}
@@ -249,7 +250,7 @@ class SettingsUI:
         if self._selected_exchange_id is None:
             ui.notify("Please select an exchange to edit", type="warning")
             return
-        
+
         logger.info(f"Found exchange_id: {self._selected_exchange_id}")
         self._open_edit_dialog(self._selected_exchange_id)
     
@@ -1896,7 +1897,7 @@ class SettingsUI:
         except asyncio.TimeoutError:
             self._log("ERROR", "connections", f"❌ {exchange_id.upper()} reconnect timeout")
             self.state.source_indicators[exchange_id] = "🔴"
-            
+
         except Exception as exc:
             self._log("ERROR", "connections", f"❌ {exchange_id.upper()} reconnect failed: {str(exc)[:50]}")
             self.state.source_indicators[exchange_id] = "🔴"

@@ -152,6 +152,20 @@ python scripts/add_coinglass_symbols.py
 - Handled by retry logic
 - Backoff base: 0.5s (configurable)
 
+### Connection Health Check
+- **Automatic**: Every 30 seconds, all enabled exchanges are checked
+- **Timeout**: 10 seconds per check
+- **Auto-reconnect**: Failed connections automatically reattempted
+- **Manual trigger**: "Health Check" button in Connections tab
+- **Logging**: All health check events logged to UI Logs tab
+
+### Health Check Features
+1. **Timeout detection**: Identifies unresponsive exchanges
+2. **Auto-reconnect**: Automatically attempts to restore connection
+3. **Status indicators**: Real-time UI indicators (🟢/🔴) per exchange
+4. **Manual override**: Button to trigger immediate health check
+5. **Comprehensive logging**: All events logged with timestamps
+
 ## Logs
 
 - Location: `logs/` directory

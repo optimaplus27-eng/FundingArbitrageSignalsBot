@@ -1,0 +1,200 @@
+"""Unit tests for health check and auto-reconnect functionality."""
+
+from __future__ import annotations
+
+import asyncio
+from unittest.mock import AsyncMock, Mock, patch
+
+import pytest
+
+from src.ui.app import SettingsUI, AppState
+from src.utils.config_manager import AppConfig
+from src.data.models import ExchangeConfig
+
+
+class TestHealthCheck:
+    """Tests for health check and auto-reconnect functionality."""
+
+    @pytest.fixture
+    def mock_config_manager(self):
+        """Create a mock ConfigManager."""
+        manager = Mock()
+        config = AppConfig(
+            exchanges=[],
+            symbols=["BTC/USDT"],
+            trade_amount_per_leg=1000.0,
+            liquidity_threshold=100_000.0,
+        )
+        manager.load.return_value = config
+        return manager
+
+    @pytest.fixture
+    def mock_state(self, mock_config_manager):
+        """Create a mock AppState."""
+        config = mock_config_manager.load()
+        state = AppState(config=config)
+        return state
+
+    @pytest.fixture
+    def mock_adapter(self):
+        """Create a mock FallbackAdapter."""
+        adapter = Mock()
+        adapter.fetch_many = AsyncMock(return_value=[])
+        adapter.all_statuses = Mock(return_value={})
+        adapter.get_status = Mock(return_value=Mock(indicator="🟢"))
+        return adapter
+
+    @pytest.mark.asyncio
+    async def test_health_check_success(self, mock_state, mock_config_manager, mock_adapter):
+        """Test that health check passes for healthy exchange."""
+        # Add a test exchange
+        exchange = ExchangeConfig(
+            id="binance",
+            name="Binance",
+            enabled=True,
+            priority=["rest"],
+            default_commission=0.0002,
+            ws_concurrency=10,
+            ws_timeout=10.0,
+            ws_retries=3,
+            market_type="futures",
+            symbol_format="/USDT",
+        )
+        mock_state.config.exchanges.append(exchange)
+        
+        # Create SettingsUI
+        settings_ui = SettingsUI(mock_state, mock_config_manager, mock_adapter)
+        
+        # Run health check
+        await settings_ui._health_check_all_connections()
+        
+        # Verify fetch was called
+        mock_adapter.fetch_many.assert_called_once()
+        assert mock_state.source_indicators.get("binance") == "🟢"
+
+    @pytest.mark.asyncio
+    async def test_health_check_timeout_triggers_reconnect(self, mock_state, mock_config_manager, mock_adapter):
+        """Test that timeout triggers reconnect attempt."""
+        # Add a test exchange
+        exchange = ExchangeConfig(
+            id="bybit",
+            name="Bybit",
+            enabled=True,
+            priority=["rest"],
+            default_commission=0.0002,
+            ws_concurrency=10,
+            ws_timeout=10.0,
+            ws_retries=3,
+            market_type="futures",
+            symbol_format="USDT",
+        )
+        mock_state.config.exchanges.append(exchange)
+        
+        # Track call count
+        call_count = 0
+        
+        async def mock_fetch(*args, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                raise asyncio.TimeoutError()  # First call fails
+            return []  # Subsequent calls succeed
+        
+        mock_adapter.fetch_many = mock_fetch
+        mock_adapter.get_status.return_value = Mock(indicator="🟢")
+        mock_adapter._statuses = {}
+        
+        # Create SettingsUI
+        settings_ui = SettingsUI(mock_state, mock_config_manager, mock_adapter)
+        
+        # Run health check
+        await settings_ui._health_check_all_connections()
+        
+        # Verify reconnect was attempted (initial + reconnect = 2 calls)
+        assert call_count >= 2
+        # Status should be updated to success after reconnect
+        assert mock_state.source_indicators.get("bybit") == "🟢"
+
+    @pytest.mark.asyncio
+    async def test_reconnect_success(self, mock_state, mock_config_manager, mock_adapter):
+        """Test that reconnect succeeds after initial failure."""
+        # Add a test exchange
+        exchange = ExchangeConfig(
+            id="okx",
+            name="OKX",
+            enabled=True,
+            priority=["rest"],
+            default_commission=0.0002,
+            ws_concurrency=10,
+            ws_timeout=10.0,
+            ws_retries=3,
+            market_type="futures",
+            symbol_format="-USDT",
+        )
+        mock_state.config.exchanges.append(exchange)
+        
+        # First call fails, second succeeds
+        mock_adapter.fetch_many = AsyncMock(side_effect=[
+            asyncio.TimeoutError(),  # Initial failure
+            []  # Reconnect success
+        ])
+        mock_adapter.get_status.return_value = Mock(indicator="🟢")
+        mock_adapter._statuses = {}
+        
+        # Create SettingsUI
+        settings_ui = SettingsUI(mock_state, mock_config_manager, mock_adapter)
+        
+        # Run health check (which triggers reconnect)
+        await settings_ui._health_check_all_connections()
+        
+        # Verify status updated to success
+        assert mock_state.source_indicators.get("okx") == "🟢"
+
+    @pytest.mark.asyncio
+    async def test_reconnect_failure(self, mock_state, mock_config_manager, mock_adapter):
+        """Test that reconnect failure sets error status."""
+        # Add a test exchange
+        exchange = ExchangeConfig(
+            id="binance",
+            name="Binance",
+            enabled=True,
+            priority=["rest"],
+            default_commission=0.0002,
+            ws_concurrency=10,
+            ws_timeout=10.0,
+            ws_retries=3,
+            market_type="futures",
+            symbol_format="/USDT",
+        )
+        mock_state.config.exchanges.append(exchange)
+        
+        # Always fail
+        mock_adapter.fetch_many = AsyncMock(side_effect=Exception("Connection refused"))
+        
+        # Create SettingsUI
+        settings_ui = SettingsUI(mock_state, mock_config_manager, mock_adapter)
+        
+        # Run reconnect
+        await settings_ui._reconnect_exchange("binance")
+        
+        # Verify status set to error
+        assert mock_state.source_indicators.get("binance") == "🔴"
+
+    def test_manual_health_check_exists(self, mock_state, mock_config_manager, mock_adapter):
+        """Test that manual health check button handler exists."""
+        settings_ui = SettingsUI(mock_state, mock_config_manager, mock_adapter)
+        
+        # Verify method exists and is callable
+        assert hasattr(settings_ui, '_manual_health_check')
+        assert callable(settings_ui._manual_health_check)
+
+    def test_health_check_timer_configured(self, mock_state, mock_config_manager, mock_adapter):
+        """Test that health check timer is configured."""
+        settings_ui = SettingsUI(mock_state, mock_config_manager, mock_adapter)
+        
+        # Build method creates the timer
+        with patch('nicegui.ui.timer') as mock_timer:
+            settings_ui.build()
+            
+            # Verify timer was created for health check
+            assert mock_timer.called
