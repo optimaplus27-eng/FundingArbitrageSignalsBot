@@ -103,6 +103,12 @@ class SettingsUI:
 
         ui.timer(5.0, self._refresh_connections_status)
 
+        # Setup timer to update health check status display
+        self._health_check_status_timer = ui.timer(5.0, self._update_health_check_status, active=True)
+        
+        # Setup health check for connections (every 30 seconds)
+        self._health_check_timer = ui.timer(30.0, self._health_check_all_connections, active=True)
+        
         # Setup auto-refresh at minute :55 every hour
         self._setup_hourly_auto_refresh()
 
@@ -144,6 +150,13 @@ class SettingsUI:
             ui.icon("info", color="primary", size="sm")
             ui.label("API keys: Binance/Bybit/OKX — включить 'Read' permission").classes("text-caption text-grey")
 
+        # Auto-reconnect status
+        with ui.row().classes("items-center gap-2 q-mb-sm"):
+            ui.icon("autopause", color="success", size="sm")
+            ui.label("Auto health check: ON (every 30s)").classes("text-caption text-green")
+            ui.icon("schedule", color="info", size="xs")
+            self._health_check_status = ui.label("Next check: --").classes("text-caption text-grey")
+
         # Trade amount setting
         ui.separator()
         self._trade_amount_input = ui.number(
@@ -164,6 +177,7 @@ class SettingsUI:
             ui.button("✏️ Edit", on_click=self._open_edit_dialog_from_table).props("color=info dense")
             ui.button("🗑️ Delete", on_click=self._delete_selected).props("color=negative dense")
             ui.button("🧪 Test All", on_click=self._test_connections_all).props("color=secondary dense")
+            ui.button("🔍 Health Check", on_click=self._manual_health_check).props("color=info dense")
 
         logger.info("Edit and Delete buttons created")
 
@@ -1770,6 +1784,22 @@ class SettingsUI:
             logger.exception("Save connections failed")
             ui.timer(0.1, lambda e=exc: ui.notify(f"Error saving: {e}", type="negative"), once=True)
 
+    def _update_health_check_status(self) -> None:
+        """Update health check status display."""
+        from datetime import datetime, timedelta
+        
+        # Show next health check time (30 seconds from now)
+        next_check = datetime.now() + timedelta(seconds=30)
+        if hasattr(self, '_health_check_status'):
+            self._health_check_status.set_text(f"Next check: {next_check.strftime('%H:%M:%S')}")
+    
+    async def _manual_health_check(self) -> None:
+        """Manually trigger health check for all connections."""
+        ui.timer(0.1, lambda: ui.notify("Running health check...", type="info"), once=True)
+        self._log("INFO", "connections", "🔍 Manual health check started")
+        await self._health_check_all_connections()
+        ui.timer(0.1, lambda: ui.notify("Health check completed", type="positive"), once=True)
+
     async def _test_connections_all(self) -> None:
         """Test all exchange connections."""
         if self.adapter is None:
@@ -1795,13 +1825,81 @@ class SettingsUI:
         self._log("INFO", "connections", "Connection test completed")
 
     def _refresh_connections_status(self) -> None:
-        """Refresh connection status indicators in the UI."""
+        """Refresh status indicators in the UI."""
         if self.adapter is not None:
             for ex_id, status in self.adapter.all_statuses().items():
                 self.state.source_indicators[ex_id] = status.indicator
             # Re-render table to update status column
             if self._connections_table is not None:
                 self._render_connections_table()
+
+    async def _health_check_all_connections(self) -> None:
+        """Health check all enabled exchanges and auto-reconnect if needed."""
+        if self.adapter is None:
+            return
+
+        cfg = self.manager.load()
+        self._log("INFO", "connections", "🔍 Starting health check for all exchanges")
+        
+        for ex in cfg.exchanges:
+            if not ex.enabled:
+                continue
+            
+            try:
+                # Try to fetch with timeout
+                import asyncio
+                data = await asyncio.wait_for(
+                    self.adapter.fetch_many(ex.id, cfg.symbols[:1]),
+                    timeout=10.0  # 10 second timeout
+                )
+                
+                # Success - update status
+                self.state.source_indicators[ex.id] = self.adapter.get_status(ex.id).indicator
+                self._log("INFO", "connections", f"✅ {ex.id.upper()} health check passed")
+                
+            except asyncio.TimeoutError:
+                self._log("WARNING", "connections", f"⚠️ {ex.id.upper()} connection timeout - attempting reconnect")
+                await self._reconnect_exchange(ex.id)
+                
+            except Exception as exc:
+                self._log("ERROR", "connections", f"❌ {ex.id.upper()} health check failed: {str(exc)[:50]}")
+                self.state.source_indicators[ex.id] = "🔴"
+                await self._reconnect_exchange(ex.id)
+    
+    async def _reconnect_exchange(self, exchange_id: str) -> None:
+        """Attempt to reconnect to an exchange."""
+        try:
+            self._log("INFO", "connections", f"🔄 Reconnecting to {exchange_id.upper()}...")
+            
+            # Get exchange config
+            cfg = self.manager.load()
+            ex = next((e for e in cfg.exchanges if e.id == exchange_id), None)
+            if not ex:
+                self._log("ERROR", "connections", f"Exchange {exchange_id} not found")
+                return
+            
+            # Try to reinitialize the connection
+            if self.adapter is not None:
+                # Clear old status
+                self.adapter._statuses[exchange_id] = None
+                
+                # Try a simple fetch to trigger reconnection
+                await asyncio.wait_for(
+                    self.adapter.fetch_many(exchange_id, cfg.symbols[:1]),
+                    timeout=15.0
+                )
+                
+                # Success
+                self.state.source_indicators[exchange_id] = self.adapter.get_status(exchange_id).indicator
+                self._log("INFO", "connections", f"✅ {exchange_id.upper()} reconnected successfully")
+                
+        except asyncio.TimeoutError:
+            self._log("ERROR", "connections", f"❌ {exchange_id.upper()} reconnect timeout")
+            self.state.source_indicators[exchange_id] = "🔴"
+            
+        except Exception as exc:
+            self._log("ERROR", "connections", f"❌ {exchange_id.upper()} reconnect failed: {str(exc)[:50]}")
+            self.state.source_indicators[exchange_id] = "🔴"
 
 
 def create_app(
