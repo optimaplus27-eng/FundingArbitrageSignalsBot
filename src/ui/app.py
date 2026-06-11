@@ -65,6 +65,7 @@ class SettingsUI:
         self._home_table: ui.table | None = None
         self._home_data: list[dict[str, Any]] = []
         self._auto_refresh_timer: ui.timer | None = None
+        self._selected_exchange_id: str | None = None
         # Connections panel
         self._connections_ui: Any = None
         self._connection_priority_inputs: dict[str, list[ui.select]] = {}
@@ -181,7 +182,7 @@ class SettingsUI:
                 rows=[],
                 row_key='id'
             ).classes("w-full").props('selection=single')
-            self._connections_table.on('selection', self._on_selection_change)
+            self._connections_table.on('selection', lambda e: self._on_selection_change(e.args))
         
         self._render_connections_table()
         
@@ -189,9 +190,12 @@ class SettingsUI:
         self._build_edit_dialog()
         self._build_add_dialog()
 
-    def _on_selection_change(self, e):
+    def _on_selection_change(self, selected_rows: list[dict] | None):
         """Handle table selection change."""
-        pass  # Selection is tracked via self._connections_table.selected
+        if selected_rows and len(selected_rows) > 0:
+            self._selected_exchange_id = selected_rows[0].get('id')
+        else:
+            self._selected_exchange_id = None
 
     def _render_connections_table(self) -> None:
         """Render exchange connections as a compact table."""
@@ -213,57 +217,36 @@ class SettingsUI:
                 "status": status,
             })
         
-        self._connections_table.rows = rows
-        self._connections_table.update()
+        if self._connections_table is not None:
+            self._connections_table.run_method('update', rows)
 
     def _open_edit_dialog_from_table(self) -> None:
         """Open edit dialog for the selected exchange in table."""
-        logger.info(f"Edit clicked, selected={self._connections_table.selected}")
+        logger.info("Edit clicked")
         
-        selected = self._connections_table.selected
-        if not selected:
+        if self._selected_exchange_id is None:
             ui.notify("Please select an exchange to edit", type="warning")
             return
         
-        # selected is a list of selected rows
-        if isinstance(selected, list) and len(selected) > 0:
-            exchange_id = selected[0].get('id')
-        elif isinstance(selected, dict):
-            exchange_id = selected.get('id')
-        else:
-            ui.notify("No exchange selected", type="warning")
-            return
-        
-        logger.info(f"Found exchange_id: {exchange_id}")
-        
-        if exchange_id:
-            self._open_edit_dialog(exchange_id)
-        else:
-            ui.notify("Please select an exchange to edit", type="warning")
+        logger.info(f"Found exchange_id: {self._selected_exchange_id}")
+        self._open_edit_dialog(self._selected_exchange_id)
     
     def _delete_selected(self) -> None:
         """Delete the selected exchange from table."""
-        if not hasattr(self._connections_table, 'selected') or not self._connections_table.selected:
+        if self._current_edit_exchange_id is None:
             ui.notify("Please select an exchange to delete", type="warning")
             return
         
-        selected = self._connections_table.selected
-        if isinstance(selected, list) and len(selected) > 0:
-            exchange_id = selected[0].get('id')
-        elif isinstance(selected, dict):
-            exchange_id = selected.get('id')
-        else:
-            ui.notify("No exchange selected", type="warning")
-            return
+        exchange_id = self._current_edit_exchange_id
         
         if exchange_id:
             def do_delete():
                 self.state.config.exchanges = [e for e in self.state.config.exchanges if e.id != exchange_id]
-                self._connections_table.selected = []
+                self._current_edit_exchange_id = None
                 self._render_connections_table()
                 ui.notify(f"Exchange {exchange_id} deleted", type="positive")
                 dialog.close()
-            
+
             with ui.dialog() as dialog:
                 with ui.card().classes("q-pa-md"):
                     ui.label(f"Delete exchange '{exchange_id}'?").classes("text-h6 q-mb-md")
@@ -271,7 +254,7 @@ class SettingsUI:
                     with ui.row().classes("q-mt-md gap-2"):
                         ui.button("Delete", on_click=do_delete).props("color=negative")
                         ui.button("Cancel", on_click=dialog.close).props("flat")
-            
+
             dialog.open()
         else:
             ui.notify("Please select an exchange to delete", type="warning")
@@ -309,11 +292,7 @@ class SettingsUI:
 
     def _refresh_row_status(self, row_id: str) -> None:
         """Refresh status indicator for a row."""
-        for row in self._connections_table.rows:
-            if row["id"] == row_id:
-                row["status"] = self._indicator_for(row_id)
-                break
-        self._connections_table.update()
+        self._render_connections_table()
 
     def _on_api_mode_change(self, e) -> None:
         """Handle API mode change - show/hide credential fields."""
@@ -1044,8 +1023,7 @@ class SettingsUI:
     def _update_home_table(self, rows: list[dict[str, Any]]) -> None:
         """Update the home table with new data."""
         if self._home_table is not None:
-            self._home_table.rows = rows
-            self._home_table.update()
+            self._home_table.run_method('update', rows)
 
     def _update_summary_cards(self, signals: list[Any]) -> None:
         """Update summary cards with statistics."""
