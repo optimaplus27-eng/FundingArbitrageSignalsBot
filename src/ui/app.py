@@ -1242,11 +1242,10 @@ class SettingsUI:
             
             # Telegram Chat ID
             chat_id = self._get_notification_setting("telegram", "chat_id", "")
-            self._telegram_chat_id_input = ui.input(
+            self._telegram_chat_id_input = ui.number(
                 label="Chat ID",
-                placeholder="8037233474",
-                value=chat_id,
-                type="number"
+                value=int(chat_id) if chat_id else None,
+                min=0
             ).classes("w-full q-mb-md")
             self._telegram_chat_id_input.on("update:model-value", self._save_notification_settings)
             
