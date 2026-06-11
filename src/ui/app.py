@@ -217,8 +217,14 @@ class SettingsUI:
                 "status": status,
             })
         
+        # Store rows for later access
+        self._connections_table_rows = rows
+        
+        # Update table using props
         if self._connections_table is not None:
-            self._connections_table.run_method('update', rows)
+            import json
+            self._connections_table._props['rows'] = rows
+            self._connections_table.update()
 
     def _open_edit_dialog_from_table(self) -> None:
         """Open edit dialog for the selected exchange in table."""
