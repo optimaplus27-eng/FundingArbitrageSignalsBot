@@ -86,6 +86,7 @@ class SettingsUI:
             symbols_tab = ui.tab("Symbols")
             notifications_tab = ui.tab("Notifications")
             metrics_tab = ui.tab("Metrics")
+            logs_tab = ui.tab("Logs")
         with ui.tab_panels(tabs, value=home_tab).classes("w-full"):
             with ui.tab_panel(home_tab):
                 self._build_home_panel()
@@ -97,6 +98,8 @@ class SettingsUI:
                 self._build_notifications_panel()
             with ui.tab_panel(metrics_tab):
                 self._build_metrics_panel()
+            with ui.tab_panel(logs_tab):
+                self._build_logs_panel()
 
         ui.timer(5.0, self._refresh_connections_status)
 
@@ -222,7 +225,6 @@ class SettingsUI:
         
         # Update table using props
         if self._connections_table is not None:
-            import json
             self._connections_table._props['rows'] = rows
             self._connections_table.update()
 
@@ -595,6 +597,7 @@ class SettingsUI:
         self._add_dialog.close()
         self._render_connections_table()
         ui.notify(f"Exchange {exchange_id} added", type="positive")
+        self._log("INFO", "connections", f"➕ Added exchange: {exchange_id.upper()}")
 
     def _render_exchange_cards(self) -> None:
         """Legacy method - deprecated."""
@@ -760,8 +763,17 @@ class SettingsUI:
             self._update_home_table(self._home_data)
             self._update_summary_cards(sorted_signals)
             
+            # Log new signals
+            if sorted_signals:
+                for sig in sorted_signals[:3]:  # Log top 3 signals
+                    self._log("INFO", "signals", 
+                        f"🔔 New arbitrage: {sig.symbol} "
+                        f"{sig.leg_long_exchange.upper()}/{sig.leg_short_exchange.upper()} "
+                        f"Profit: ${sig.net_profit:.2f}")
+            
             # Use timer to show notification in correct UI context
             ui.timer(0.1, lambda: ui.notify(f"Showing {len(sorted_signals)} arbitrage signals", type="info" if sorted_signals else "warning"), once=True)
+            self._log("INFO", "signals", f"Updated: {len(sorted_signals)} signals found")
 
         except Exception as exc:
             logger.warning("home_refresh_failed", extra={"error": str(exc)})
@@ -1474,6 +1486,163 @@ class SettingsUI:
         ui.timer(0.1, lambda: ui.notify("Метрики сброшены", type="positive"), once=True)
         await self._refresh_metrics()
 
+    def _build_logs_panel(self) -> None:
+        """Logs tab: View and filter application logs."""
+        ui.label("📋 Application Logs").classes("text-h5 q-mb-md")
+        
+        # Filter controls
+        with ui.row().classes("items-center gap-4 q-mb-md flex-wrap"):
+            ui.icon("filter_list", color="primary")
+            ui.label("Filters:").classes("text-subtitle2")
+            
+            # Level filters
+            self._log_filter_errors = ui.checkbox("Errors", value=True)
+            self._log_filter_warnings = ui.checkbox("Warnings", value=True)
+            self._log_filter_connections = ui.checkbox("Connections", value=True)
+            self._log_filter_symbols = ui.checkbox("Symbols", value=True)
+            self._log_filter_signals = ui.checkbox("Arbitrage Signals", value=True)
+            
+            ui.separator().classes("mx-4")
+            
+            # Auto-refresh
+            self._log_auto_refresh = ui.checkbox("Auto-refresh (5s)", value=True)
+            self._log_auto_refresh.on("update:model-value", self._toggle_log_auto_refresh)
+            
+            # Clear button
+            ui.button("🗑️ Clear", on_click=self._clear_logs).props("color=negative dense")
+            ui.button("📥 Export", on_click=self._export_logs).props("color=secondary dense")
+        
+        # Log statistics
+        with ui.row().classes("gap-4 q-mb-md flex-wrap"):
+            with ui.card().classes("p-3"):
+                ui.icon("error", color="negative", size="sm")
+                self._log_count_errors = ui.label("0").classes("text-h6")
+                ui.label("Errors").classes("text-caption")
+            
+            with ui.card().classes("p-3"):
+                ui.icon("warning", color="warning", size="sm")
+                self._log_count_warnings = ui.label("0").classes("text-h6")
+                ui.label("Warnings").classes("text-caption")
+            
+            with ui.card().classes("p-3"):
+                ui.icon("info", color="info", size="sm")
+                self._log_count_info = ui.label("0").classes("text-h6")
+                ui.label("Info").classes("text-caption")
+            
+            with ui.card().classes("p-3"):
+                ui.icon("sync", color="primary", size="sm")
+                self._log_count_total = ui.label("0").classes("text-h6")
+                ui.label("Total").classes("text-caption")
+        
+        # Log table
+        columns = [
+            {"name": "timestamp", "label": "Time", "field": "timestamp", "align": "left", "width": "100px"},
+            {"name": "level", "label": "Level", "field": "level", "align": "center", "width": "80px"},
+            {"name": "category", "label": "Category", "field": "category", "align": "left", "width": "120px"},
+            {"name": "message", "label": "Message", "field": "message", "align": "left", "sortable": True},
+        ]
+        
+        self._logs_table = ui.table(columns=columns, rows=[]).classes("w-full")
+        self._logs_container = ui.card().classes("w-full")
+        
+        # Initialize logs
+        self._logs: list[dict] = []
+        self._log_timer: ui.timer | None = None
+        
+        # Start auto-refresh if enabled
+        if self._log_auto_refresh.value:
+            self._log_timer = ui.timer(5.0, self._refresh_logs, active=True)
+    
+    def _log(self, level: str, category: str, message: str) -> None:
+        """Add a log entry."""
+        from datetime import datetime
+        
+        entry = {
+            "timestamp": datetime.now().strftime("%H:%M:%S"),
+            "level": level,
+            "category": category,
+            "message": message,
+        }
+        self._logs.insert(0, entry)
+        
+        # Limit logs to 1000 entries
+        if len(self._logs) > 1000:
+            self._logs = self._logs[:1000]
+        
+        # Update UI
+        self._update_logs_display()
+    
+    def _update_logs_display(self) -> None:
+        """Update logs table based on filters."""
+        if not hasattr(self, '_logs_table') or self._logs_table is None:
+            return
+        
+        # Apply filters
+        filtered_logs = []
+        for log in self._logs:
+            level = log["level"]
+            category = log["category"]
+            
+            show = False
+            if level == "ERROR" and self._log_filter_errors.value:
+                show = True
+            elif level == "WARNING" and self._log_filter_warnings.value:
+                show = True
+            elif category in ["connections", "api", "exchange"] and self._log_filter_connections.value:
+                show = True
+            elif category in ["symbols"] and self._log_filter_symbols.value:
+                show = True
+            elif category in ["signals", "arbitrage", "trade"] and self._log_filter_signals.value:
+                show = True
+            elif level == "INFO":
+                show = True
+            
+            if show:
+                filtered_logs.append(log)
+        
+        # Update table
+        self._logs_table.rows = filtered_logs[:100]  # Show max 100 rows
+        
+        # Update counters
+        self._log_count_errors.set_text(str(sum(1 for log in self._logs if log["level"] == "ERROR")))
+        self._log_count_warnings.set_text(str(sum(1 for log in self._logs if log["level"] == "WARNING")))
+        self._log_count_info.set_text(str(sum(1 for log in self._logs if log["level"] == "INFO")))
+        self._log_count_total.set_text(str(len(self._logs)))
+    
+    def _refresh_logs(self) -> None:
+        """Refresh logs display."""
+        self._update_logs_display()
+    
+    def _toggle_log_auto_refresh(self, value: bool) -> None:
+        """Toggle auto-refresh for logs."""
+        if self._log_timer is not None:
+            self._log_timer.active = value
+        else:
+            self._log_timer = ui.timer(5.0, self._refresh_logs, active=value)
+    
+    def _clear_logs(self) -> None:
+        """Clear all logs."""
+        self._logs = []
+        self._update_logs_display()
+        ui.timer(0.1, lambda: ui.notify("Logs cleared", type="positive"), once=True)
+    
+    def _export_logs(self) -> None:
+        """Export logs to file."""
+        from datetime import datetime
+        
+        if not self._logs:
+            ui.timer(0.1, lambda: ui.notify("No logs to export", type="warning"), once=True)
+            return
+        
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = f"logs_{timestamp}.txt"
+        
+        with open(filename, "w", encoding="utf-8") as f:
+            for log in reversed(self._logs):
+                f.write(f"[{log['timestamp']}] [{log['level']}] [{log['category']}] {log['message']}\n")
+        
+        ui.timer(0.1, lambda: ui.notify(f"Exported to {filename}", type="positive"), once=True)
+
     def _refresh_symbols_display(self) -> None:
         """Обновить отображение символов в UI."""
         self._symbols_container.clear()
@@ -1508,6 +1677,7 @@ class SettingsUI:
         
         if symbol in self.state.config.symbols:
             ui.timer(0.1, lambda s=symbol: ui.notify(f"Символ {s} уже добавлен", type="warning"), once=True)
+            self._log("WARNING", "symbols", f"Symbol {symbol} already exists")
             return
         
         # Добавить символ
@@ -1519,9 +1689,11 @@ class SettingsUI:
             self._new_symbol_input.set_value("")
             self._refresh_symbols_display()
             ui.timer(0.1, lambda s=symbol: ui.notify(f"Символ {s} добавлен", type="positive"), once=True)
+            self._log("INFO", "symbols", f"➕ Added symbol: {symbol}")
         except (OSError, ValueError) as exc:
             logger.exception("Failed to add symbol")
             ui.timer(0.1, lambda e=exc: ui.notify(f"Ошибка: {e}", type="negative"), once=True)
+            self._log("ERROR", "symbols", f"Failed to add {symbol}: {str(exc)[:50]}")
 
     async def _remove_symbol(self, symbol: str) -> None:
         """Удалить символ из конфигурации."""
@@ -1605,17 +1777,22 @@ class SettingsUI:
             return
         
         ui.timer(0.1, lambda: ui.notify("Testing connections...", type="info"), once=True)
+        self._log("INFO", "connections", "Starting connection test for all exchanges")
+        
         for ex in self.state.config.exchanges:
             if not ex.enabled:
                 continue
             try:
                 await self.adapter.fetch_many(ex.id, self.state.config.symbols[:1])
                 self.state.source_indicators[ex.id] = self.adapter.get_status(ex.id).indicator
+                self._log("INFO", "connections", f"✅ {ex.id.upper()} connection successful")
             except Exception as exc:
                 self.state.source_indicators[ex.id] = "🔴"
                 logger.warning("test_connection_failed", extra={"exchange": ex.id, "error": str(exc)})
+                self._log("ERROR", "connections", f"❌ {ex.id.upper()} connection failed: {str(exc)[:50]}")
         
         ui.timer(0.1, lambda: ui.notify("Connection test completed", type="positive"), once=True)
+        self._log("INFO", "connections", "Connection test completed")
 
     def _refresh_connections_status(self) -> None:
         """Refresh connection status indicators in the UI."""
