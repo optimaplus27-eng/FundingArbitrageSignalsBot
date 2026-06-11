@@ -67,6 +67,7 @@ class SettingsUI:
         self._auto_refresh_timer: ui.timer | None = None
         self._selected_exchange_id: str | None = None
         self._logs: list[dict] = []
+        self._parse_statuses: dict[str, dict] = {}
         # Connections panel
         self._connections_ui: Any = None
         self._connection_priority_inputs: dict[str, list[ui.select]] = {}
@@ -107,8 +108,14 @@ class SettingsUI:
         # Setup timer to update health check status display
         self._health_check_status_timer = ui.timer(5.0, self._update_health_check_status, active=True)
         
+        # Setup timer to update parsing status display
+        self._parsing_status_timer = ui.timer(5.0, self._update_parsing_status_display, active=True)
+        
         # Setup health check for connections (every 30 seconds)
         self._health_check_timer = ui.timer(30.0, self._health_check_all_connections, active=True)
+        
+        # Setup auto-parsing for data (every 60 seconds)
+        self._parsing_timer = ui.timer(60.0, self._auto_parse_data, active=True)
         
         # Setup auto-refresh at minute :55 every hour
         self._setup_hourly_auto_refresh()
@@ -156,20 +163,64 @@ class SettingsUI:
             ui.icon("autopause", color="success", size="sm")
             ui.label("Auto health check: ON (every 30s)").classes("text-caption text-green")
             ui.icon("schedule", color="info", size="xs")
-            self._health_check_status = ui.label("Next check: --").classes("text-caption text-grey")
+        self._health_check_status = ui.label("Next check: --").classes("text-caption text-grey")
+        
+        # Parsing status
+        with ui.row().classes("items-center gap-2 q-mb-sm"):
+            ui.icon("sync", color="info", size="sm")
+            ui.label("Auto parsing: ON (every 60s)").classes("text-caption text-blue")
+            ui.icon("schedule", color="info", size="xs")
+            self._parsing_status = ui.label("Next parse: --").classes("text-caption text-grey")
 
-        # Trade amount setting
-        ui.separator()
-        self._trade_amount_input = ui.number(
-            label="Сумма сделки для одной ноги (USDT)",
-            value=self.state.trade_amount_per_leg,
-            min=1.0,
-            step=100.0,
-        ).classes("w-full max-w-xs q-mb-md")
-        self._trade_amount_input.on(
-            "update:model-value",
-            lambda e: self._on_trade_amount_changed(e.args),
-        )
+    def _get_parse_status(self, exchange_id: str) -> str:
+        """Get parsing status indicator for an exchange."""
+        status = self._parse_statuses.get(exchange_id, {})
+        last_success = status.get("last_success")
+        last_failure = status.get("last_failure")
+        items_fetched = status.get("items_fetched", 0)
+        
+        if last_success:
+            from datetime import datetime
+            delta = datetime.now() - last_success
+            if delta.total_seconds() < 120:  # Within 2 minutes
+                if items_fetched > 0:
+                    return f"✓ {items_fetched}"
+                return "✓"
+        
+        if last_failure:
+            return "✗"
+        
+        return "—"
+
+    def _update_parse_status(self, exchange_id: str, success: bool, items_fetched: int = 0) -> None:
+        """Update parsing status for an exchange."""
+        from datetime import datetime
+        
+        if exchange_id not in self._parse_statuses:
+            self._parse_statuses[exchange_id] = {}
+        
+        status = self._parse_statuses[exchange_id]
+        if success:
+            status["last_success"] = datetime.now()
+            status["items_fetched"] = items_fetched
+            if "last_failure" in status:
+                del status["last_failure"]
+        else:
+            status["last_failure"] = datetime.now()
+        
+        # Refresh table to show updated status
+        self._render_connections_table()
+
+    def _update_parsing_status_display(self) -> None:
+        """Update parsing status display."""
+        from datetime import datetime, timedelta
+        
+        # Show next parsing time (60 seconds from now)
+        next_parse = datetime.now() + timedelta(seconds=60)
+        if hasattr(self, '_parsing_status'):
+            self._parsing_status.set_text(f"Next parse: {next_parse.strftime('%H:%M:%S')}")
+    
+    async def _auto_parse_data(self) -> None:
 
         # Add exchange button
         with ui.row().classes("q-mb-sm gap-2"):
@@ -185,6 +236,7 @@ class SettingsUI:
         # Exchange connections table with selection
         columns = [
             {"name": "status", "label": "Status", "field": "status", "align": "center", "width": "60px"},
+            {"name": "parse_status", "label": "Parsing", "field": "parse_status", "align": "center", "width": "80px"},
             {"name": "select", "label": "", "field": "select", "align": "center", "width": "40px", "sortable": False},
             {"name": "exchange", "label": "Exchange", "field": "exchange", "align": "left", "sortable": True},
             {"name": "api_mode", "label": "API", "field": "api_mode", "align": "center", "width": "80px"},
@@ -225,6 +277,9 @@ class SettingsUI:
             priority = ' → '.join(ex.priority[:3]) if ex.priority else 'rest'
             status = self._indicator_for(ex.id)
             
+            # Get parsing status
+            parse_status = self._get_parse_status(ex.id)
+            
             rows.append({
                 "id": ex.id,
                 "exchange": ex.name,
@@ -233,6 +288,7 @@ class SettingsUI:
                 "priority": priority,
                 "ws_concurrency": ex.ws_concurrency,
                 "status": status,
+                "parse_status": parse_status,
             })
         
         # Store rows for later access
@@ -702,6 +758,7 @@ class SettingsUI:
         """Fetch and display top N arbitrage signals sorted by funding time or PNL."""
         if self.adapter is None:
             ui.notify("Adapter not configured", type="warning")
+            self._log("ERROR", "parsing", "❌ Adapter not configured for refresh")
             return
         
         try:
@@ -719,7 +776,17 @@ class SettingsUI:
                     self._home_data = []
                     self._update_home_table([])
                     ui.notify("No data available (network issue)", type="warning")
+                    self._log("ERROR", "parsing", "❌ No data available from any exchange")
                     return
+            
+            # Update parsing status for all exchanges based on fetched data
+            exchange_item_counts = {}
+            for item in fetched:
+                ex_id = item.exchange_id
+                exchange_item_counts[ex_id] = exchange_item_counts.get(ex_id, 0) + 1
+            
+            for ex_id, count in exchange_item_counts.items():
+                self._update_parse_status(ex_id, success=True, items_fetched=count)
             
             # Build metrics DataFrame
             commission_map = {ex.id: ex.effective_commission() for ex in cfg.exchanges}
@@ -1794,12 +1861,80 @@ class SettingsUI:
         if hasattr(self, '_health_check_status'):
             self._health_check_status.set_text(f"Next check: {next_check.strftime('%H:%M:%S')}")
     
+    def _update_parsing_status_display(self) -> None:
+        """Update parsing status display."""
+        from datetime import datetime, timedelta
+        
+        # Show next parsing time (60 seconds from now)
+        next_parse = datetime.now() + timedelta(seconds=60)
+        if hasattr(self, '_parsing_status'):
+            self._parsing_status.set_text(f"Next parse: {next_parse.strftime('%H:%M:%S')}")
+    
+    async def _auto_parse_data(self) -> None:
+        """Automatically parse data from all enabled exchanges."""
+        await self._run_parse_all()
+    
+    async def _run_parse_all(self) -> None:
+        """Run parsing for all enabled exchanges with detailed logging."""
+        if self.adapter is None:
+            self._log("ERROR", "parsing", "❌ Adapter not configured")
+            return
+        
+        cfg = self.manager.load()
+        self._log("INFO", "parsing", "🔄 Starting auto-parsing for all exchanges")
+        
+        total_items = 0
+        failed_exchanges = []
+        
+        for ex in cfg.exchanges:
+            if not ex.enabled:
+                continue
+            
+            try:
+                # Try to fetch with timeout
+                import asyncio
+                data = await asyncio.wait_for(
+                    self.adapter.fetch_many(ex.id, cfg.symbols),
+                    timeout=15.0  # 15 second timeout per exchange
+                )
+                
+                items_count = len(data)
+                total_items += items_count
+                
+                # Update parsing status
+                self._update_parse_status(ex.id, success=True, items_fetched=items_count)
+                
+                if items_count > 0:
+                    self._log("INFO", "parsing", f"✅ {ex.id.upper()}: {items_count} items fetched")
+                else:
+                    self._log("WARNING", "parsing", f"⚠️ {ex.id.upper()}: No data returned")
+                    
+            except asyncio.TimeoutError:
+                self._update_parse_status(ex.id, success=False)
+                self._log("ERROR", "parsing", f"❌ {ex.id.upper()}: Timeout after 15s")
+                failed_exchanges.append(ex.id)
+                
+            except Exception as exc:
+                self._update_parse_status(ex.id, success=False)
+                self._log("ERROR", "parsing", f"❌ {ex.id.upper()}: {str(exc)[:50]}")
+                failed_exchanges.append(ex.id)
+        
+        # Summary
+        if failed_exchanges:
+            self._log("WARNING", "parsing", f"⚠️ Failed: {', '.join(failed_exchanges)}")
+        self._log("INFO", "parsing", f"📊 Total: {total_items} items from {len(cfg.exchanges) - len(failed_exchanges)}/{len(cfg.exchanges)} exchanges")
+    
     async def _manual_health_check(self) -> None:
-        """Manually trigger health check for all connections."""
-        ui.timer(0.1, lambda: ui.notify("Running health check...", type="info"), once=True)
+        """Manually trigger health check AND parsing test for all connections."""
+        ui.timer(0.1, lambda: ui.notify("Running health check and parsing test...", type="info"), once=True)
         self._log("INFO", "connections", "🔍 Manual health check started")
         await self._health_check_all_connections()
-        ui.timer(0.1, lambda: ui.notify("Health check completed", type="positive"), once=True)
+        
+        # Also run parsing test
+        self._log("INFO", "parsing", "🧪 Starting parsing test")
+        await self._run_parse_all()
+        
+        ui.timer(0.1, lambda: ui.notify("Health check and parsing test completed", type="positive"), once=True)
 
     async def _test_connections_all(self) -> None:
         """Test all exchange connections."""
