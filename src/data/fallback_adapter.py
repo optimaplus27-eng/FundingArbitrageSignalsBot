@@ -100,18 +100,25 @@ class FallbackAdapter:
 
     @classmethod
     def from_yaml(cls, path: str) -> FallbackAdapter:
-        with open(path, encoding="utf-8") as fh:
-            raw = yaml.safe_load(fh)
-        items = raw.get("exchanges", [])
-        configs = [ExchangeConfig.model_validate(item) for item in items]
-        symbols = raw.get("symbols") or DEFAULT_SYMBOLS
+        from src.utils.config_manager import ConfigManager, SymbolConfig
+        
+        manager = ConfigManager(path)
+        config = manager.load()
+        
+        # Get symbols - handle both old list format and new SymbolConfig format
+        if isinstance(config.symbols, SymbolConfig):
+            symbols = config.symbols.all_symbols
+        elif isinstance(config.symbols, list):
+            symbols = config.symbols
+        else:
+            symbols = DEFAULT_SYMBOLS
+        
+        configs = config.exchanges
         
         # Create APIRESTFetcher for each exchange with API credentials
-        # Note: Multiple APIRESTFetcher instances with same source_kind are allowed
-        # The _iter_priority_fetchers method selects the correct one per exchange
         rest_fetchers = []
-        for config in configs:
-            rest_fetchers.append(APIRESTFetcher(config))
+        for config_item in configs:
+            rest_fetchers.append(APIRESTFetcher(config_item))
         
         # Build fetchers list: APIRESTFetchers + DefaultWSFetcher
         all_fetchers = [*rest_fetchers, DefaultWSFetcher()]
@@ -134,7 +141,7 @@ class FallbackAdapter:
         for kind in (DataSourceKind(name) for name in config.priority):
             if kind not in self._fetchers_by_kind:
                 continue
-            
+
             # For REST fetcher: check for custom fetcher first (for tests), then APIRESTFetcher
             if kind == DataSourceKind.REST:
                 custom_fetcher = self._fetchers_by_kind.get(kind)
@@ -177,8 +184,17 @@ class FallbackAdapter:
     def symbols(self) -> list[str]:
         return list(self._symbols)
 
-    def set_symbols(self, symbols: list[str]) -> None:
-        cleaned = [s.strip() for s in symbols if s.strip()]
+    def set_symbols(self, symbols: list[str] | Any) -> None:
+        """Set symbols list. Accepts list[str] or SymbolConfig for backward compatibility."""
+        from src.utils.config_manager import SymbolConfig
+        
+        if isinstance(symbols, SymbolConfig):
+            cleaned = symbols.all_symbols
+        elif isinstance(symbols, list):
+            cleaned = [s.strip().upper() for s in symbols if s and s.strip()]
+        else:
+            raise ValueError("symbols must be list[str] or SymbolConfig")
+        
         if not cleaned:
             msg = "symbols must not be empty"
             raise ValueError(msg)
@@ -228,15 +244,23 @@ class FallbackAdapter:
     async def fetch(self, exchange_id: str, symbol: str = "BTC/USDT") -> NormalizedFundingData:
         """Fetch single symbol using fallback chain."""
         rows = await self.fetch_many(exchange_id, [symbol])
+        if not rows:
+            msg = f"No data fetched for {exchange_id}/{symbol} - symbol may not be supported"
+            raise DataSourceError(msg)
         return rows[0]
 
     async def fetch_many(self, exchange_id: str, symbols: list[str]) -> list[NormalizedFundingData]:
-        """Fetch multiple symbols using configured fetchers with fallback."""
+        """Fetch multiple symbols using configured fetchers with fallback.
+        
+        Gracefully handles symbols not supported on this exchange.
+        Returns data for whatever symbols are available.
+        """
         config = self._exchanges.get(exchange_id)
         if config is None or not config.enabled:
             return []
         status = self._status[exchange_id]
         last_err: str | None = None
+        had_success = False
 
         remaining = list(symbols)
         results: list[NormalizedFundingData] = []
@@ -251,15 +275,15 @@ class FallbackAdapter:
                     fetched = {r.symbol for r in rows}
                     remaining = [s for s in remaining if s not in fetched]
                     status.update(fetcher.source_kind)
+                    had_success = True
                 elif not rows and fetcher.source_kind == DataSourceKind.REST:
                     # REST returned empty list - this might mean no supported symbols
-                    # Check if we have any remaining symbols that should be fetched
-                    # If all fetchers return empty, we'll fail at the end
-                    logger.debug(f"REST fetch returned no data for {exchange_id}/{len(remaining)} symbols")
+                    # This is OK - exchange may not support these symbols
+                    logger.debug(f"REST fetch returned no data for {exchange_id}/{len(remaining)} symbols - may not be supported")
             except (DataSourceError, OSError, TimeoutError, asyncio.TimeoutError) as exc:
                 last_err = str(exc)
-                logger.warning(
-                    "fetcher_failed",
+                logger.debug(
+                    f"fetcher_failed (non-fatal)",
                     extra={
                         "exchange": exchange_id,
                         "fetcher": fetcher.__class__.__name__,
@@ -269,14 +293,20 @@ class FallbackAdapter:
                 status.history[fetcher.source_kind.value] = f"fail: {last_err}"
                 continue
 
-        # Only fail if we have remaining symbols AND at least one fetcher was tried
-        if remaining and last_err:
+        # Don't fail if some symbols are not supported on this exchange
+        # Just log and continue with what we have
+        if remaining:
+            logger.debug(f"Exchange {exchange_id} does not support {len(remaining)} symbols: {remaining[:5]}...")
+        
+        # Update status: green if success, yellow if fallback worked, red if all failed
+        if had_success:
+            # Status already updated in the success path
+            pass
+        elif last_err:
             status.update(None, last_err)
-            msg = f"All fetchers failed for {exchange_id}/{remaining}: {last_err}"
-            raise DataSourceError(msg)
-        elif remaining and not last_err:
-            # All fetchers returned empty - this is OK if exchange doesn't support these symbols
-            logger.debug(f"No data fetched for {exchange_id}, symbols may not be supported")
+        else:
+            # No data, no error - exchange may not support these symbols
+            logger.debug(f"No data for {exchange_id} - symbols may not be supported")
 
         return results
 
@@ -284,7 +314,11 @@ class FallbackAdapter:
         self,
         symbols: list[str] | None = None,
     ) -> list[NormalizedFundingData]:
-        """Fetch all symbols across enabled exchanges in parallel."""
+        """Fetch all symbols across enabled exchanges in parallel.
+        
+        Gracefully handles exchanges that don't support some symbols.
+        Returns data for whatever symbols are available on 2+ exchanges.
+        """
         syms = symbols or self._symbols
         tasks = [
             self.fetch_many(ex_id, syms)
@@ -293,5 +327,16 @@ class FallbackAdapter:
         ]
         if not tasks:
             return []
-        batches = await asyncio.gather(*tasks)
-        return [row for batch in batches for row in batch]
+        
+        # Use gather with return_exceptions to handle partial failures
+        batches = await asyncio.gather(*tasks, return_exceptions=True)
+        
+        # Filter out exceptions and empty results
+        results = []
+        for batch in batches:
+            if isinstance(batch, Exception):
+                logger.debug(f"Exchange fetch failed (non-fatal): {batch}")
+                continue
+            results.extend(batch)
+        
+        return results

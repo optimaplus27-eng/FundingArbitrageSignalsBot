@@ -78,3 +78,147 @@ class TelegramNotifier:
                 parse_mode="Markdown",
                 disable_web_page_preview=False,
             )
+
+    async def send_log_message(
+        self,
+        message: str,
+        category: str = "INFO",
+        level: str = "INFO",
+    ) -> bool:
+        """Send a log message to Telegram.
+        
+        Args:
+            message: Log message content
+            category: Log category (connections, parsing, coinglass, signals)
+            level: Log level (INFO, WARNING, ERROR)
+        
+        Returns:
+            True if message was sent successfully
+        """
+        if not self.is_configured():
+            return False
+        
+        try:
+            from telegram import Bot
+            
+            # Add emoji based on level and category
+            emoji_map = {
+                "ERROR": "❌",
+                "WARNING": "⚠️",
+                "INFO": "ℹ️",
+            }
+            category_emoji_map = {
+                "connections": "🔌",
+                "parsing": "🔄",
+                "coinglass": "🔍",
+                "signals": "📊",
+            }
+            
+            level_emoji = emoji_map.get(level, "📝")
+            category_emoji = category_emoji_map.get(category, "")
+            
+            formatted_message = f"{level_emoji} {category_emoji} *{category.upper()} [{level}]*\n{message}"
+            
+            bot = Bot(token=self.bot_token)
+            await bot.send_message(
+                chat_id=self.chat_id,
+                text=formatted_message,
+                parse_mode="Markdown",
+            )
+            logger.debug(f"Telegram log sent: {category}/{level}")
+            return True
+        except Exception as e:
+            logger.error(f"Telegram log send failed: {e}")
+            return False
+
+    async def send_batched_logs(
+        self,
+        logs: list[dict[str, str]],
+        filters: dict[str, bool] | None = None,
+    ) -> int:
+        """Send batched log messages to Telegram with filters.
+        
+        Args:
+            logs: List of log entries with 'level', 'category', 'message' keys
+            filters: Dict of category -> bool to filter which logs to send
+        
+        Returns:
+            Number of log messages sent
+        """
+        if not self.is_configured() or not logs:
+            return 0
+        
+        # Default filters - send all if None
+        if filters is None:
+            filters = {
+                "ERROR": True,
+                "WARNING": True,
+                "connections": True,
+                "coinglass": True,
+                "signals": True,
+            }
+        
+        sent_count = 0
+        # Group logs by category
+        grouped_logs: dict[str, list[str]] = {}
+        
+        for log in logs:
+            category = log.get("category", "INFO")
+            level = log.get("level", "INFO")
+            message = log.get("message", "")
+            
+            # Apply filters
+            should_send = False
+            if filters.get(level):
+                should_send = True
+            elif filters.get(category):
+                should_send = True
+            
+            if not should_send:
+                continue
+            
+            if category not in grouped_logs:
+                grouped_logs[category] = []
+            grouped_logs[category].append(f"[{level}] {message}")
+        
+        # Send grouped logs
+        from telegram import Bot
+        bot = Bot(token=self.bot_token)
+        
+        for category, messages in grouped_logs.items():
+            formatted_messages = "\n".join(messages[:10])  # Max 10 per category
+            full_message = f"*{category.upper()}*\n{formatted_messages}"
+            
+            try:
+                await bot.send_message(
+                    chat_id=self.chat_id,
+                    text=full_message,
+                    parse_mode="Markdown",
+                )
+                sent_count += 1
+            except Exception as e:
+                logger.error(f"Telegram batch log send failed for {category}: {e}")
+        
+        return sent_count
+
+    async def test_connection(self) -> bool:
+        """Test Telegram connection.
+        
+        Returns:
+            True if connection is successful
+        """
+        if not self.is_configured():
+            return False
+        
+        try:
+            from telegram import Bot
+            bot = Bot(token=self.bot_token)
+            await bot.send_message(
+                chat_id=self.chat_id,
+                text="🔔 Telegram notification test successful!",
+            )
+            logger.info("Telegram connection test successful")
+            return True
+        except Exception as e:
+            logger.error(f"Telegram connection test failed: {e}")
+            return False

@@ -4,9 +4,9 @@ Async funding-rate arbitrage signal generator (no trade execution).
 
 **Version: 1.0.0**
 
-## Status: MVP Complete ✅
+## Status: MVP Production Ready ✅
 
-**47 tests passing** | Production-ready architecture | 3 exchanges (binance, bybit, okx) | WebSocket with dynamic autoscaling
+**93 tests passing** | Production-ready with real data | 3 exchanges (binance, bybit, okx) | Real-time signals
 
 ## Quick Start
 

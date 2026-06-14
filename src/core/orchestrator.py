@@ -96,7 +96,10 @@ class Orchestrator:
         log.info("cycle_start")
         engine = self._build_engine()
         cfg = self.config_manager.load()
-        self.adapter.set_symbols(cfg.symbols)
+        self.app_state.config = cfg
+        # Use all_symbols (manual + auto) from SymbolConfig
+        all_symbols = cfg.symbols.all_symbols if hasattr(cfg.symbols, 'all_symbols') else cfg.symbols
+        self.adapter.set_symbols(all_symbols)
         
         try:
             fetched = await self.adapter.fetch_all_enabled()

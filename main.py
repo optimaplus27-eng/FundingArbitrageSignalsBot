@@ -73,12 +73,40 @@ def build_orchestrator(app_state: AppState) -> tuple[Orchestrator, AsyncIOSchedu
         except Exception:
             log.exception("cycle_error")
 
+    # Main signal generation cycle - every 30 minutes
     scheduler.add_job(
         scheduled_cycle,
         CronTrigger(minute=30),
-        id="funding_signal_cycle",
+        id="signal_cycle",
         replace_existing=True,
     )
+    
+    # CoinGlass auto-update - every minute
+    async def coinglass_update() -> None:
+        try:
+            from scripts.coinglass_scraper import parse_coinglass_frarbitrage
+            from src.utils.config_manager import ConfigManager
+            
+            manager = ConfigManager(CONFIG_PATH)
+            cfg = manager.load()
+            enabled_exchanges = [ex.id for ex in cfg.exchanges if ex.enabled]
+            
+            if len(enabled_exchanges) >= 2:
+                new_symbols = await parse_coinglass_frarbitrage(top_n=15)
+                if new_symbols:
+                    cfg.symbols.auto = new_symbols
+                    manager.save(cfg)
+                    log.info("coinglass_auto_update", count=len(new_symbols), symbols=new_symbols)
+        except Exception:
+            log.exception("coinglass_update_error")
+    
+    scheduler.add_job(
+        coinglass_update,
+        CronTrigger(minute='*'),  # Every minute
+        id="coinglass_update",
+        replace_existing=True,
+    )
+
     return orchestrator, scheduler
 
 
@@ -128,7 +156,7 @@ def main() -> None:
     if args.no_ui:
         async def run_headless() -> None:
             scheduler.start()
-            log.info("scheduler_started", cron="minute=30", mode="headless")
+            log.info("scheduler_started", cron="every_minute", mode="headless")
             await asyncio.Event().wait()
 
         try:
@@ -142,7 +170,7 @@ def main() -> None:
     @ng_app.on_startup
     async def start_scheduler() -> None:
         scheduler.start()
-        log.info("scheduler_started", cron="minute=30", mode="ui")
+        log.info("scheduler_started", cron="every_minute", mode="ui")
 
     ng_app.on_shutdown(shutdown_scheduler)
 

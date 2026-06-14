@@ -18,10 +18,11 @@ class TestHealthCheck:
     @pytest.fixture
     def mock_config_manager(self):
         """Create a mock ConfigManager."""
+        from src.utils.config_manager import SymbolConfig
         manager = Mock()
         config = AppConfig(
             exchanges=[],
-            symbols=["BTC/USDT"],
+            symbols=SymbolConfig(manual=["BTC/USDT"], auto=[]),
             trade_amount_per_leg=1000.0,
             liquidity_threshold=100_000.0,
         )

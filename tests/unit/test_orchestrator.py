@@ -30,12 +30,15 @@ def _sample(ex_id: str, rate: float) -> list[NormalizedFundingData]:
 
 @pytest.mark.asyncio
 async def test_orchestrator_run_cycle_with_mock_fetcher(tmp_path) -> None:
+    from src.utils.config_manager import SymbolConfig
+    
     cfg_path = tmp_path / "exchanges.yaml"
     manager = ConfigManager(cfg_path)
     manager.save(
         AppConfig(
             trade_amount_per_leg=10000.0,
             liquidity_threshold=0.0,
+            symbols=SymbolConfig(manual=["BTC/USDT"], auto=[]),
             exchanges=[
                 ExchangeConfig(
                     id="binance",
