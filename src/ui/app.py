@@ -542,6 +542,14 @@ class SettingsUI:
             ).classes("q-mb-md")
             self._telegram_enabled_checkbox.on("update:model-value", self._save_notification_settings)
             
+            # Test Telegram button
+            with ui.row().classes("q-mb-md items-center gap-2"):
+                ui.button(
+                    "📧 Send Test Message",
+                    on_click=self._send_test_telegram_message,
+                ).props("color=primary dense")
+                ui.label("Send a test notification to verify settings").classes("text-caption text-grey")
+            
             bot_token = self._get_notification_setting("telegram", "bot_token", "")
             self._telegram_bot_token_input = ui.input(
                 label="Bot Token",
@@ -728,6 +736,55 @@ class SettingsUI:
         except Exception as exc:
             logger.error(f"Failed to save notification settings: {exc}")
             ui.timer(0.1, lambda e=exc: ui.notify(f"Failed to save settings: {e}", type="negative"), once=True)
+
+    def _send_test_telegram_message(self) -> None:
+        """Send a test Telegram notification."""
+        try:
+            # Load config
+            cfg = self.manager.load()
+            telegram_cfg = cfg.notifications.get('telegram', {}) if hasattr(cfg, 'notifications') else {}
+            
+            bot_token = telegram_cfg.get('bot_token', '')
+            chat_id = telegram_cfg.get('chat_id', '')
+            
+            if not bot_token or not chat_id:
+                ui.notify("Please configure Telegram bot token and chat ID", type="warning")
+                return
+            
+            # Build test message
+            test_message = (
+                "🤖 *Funding Arbitrage Bot - Test Message*\n\n"
+                "✅ Telegram notifications are working!\n\n"
+                f"📅 Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+                f"🔧 Bot: {bot_token[:10]}...\n"
+                f"💬 Chat ID: {chat_id}\n\n"
+                "_This is a test message to verify your Telegram notification settings._"
+            )
+            
+            # Send via Telegram API
+            import requests
+            url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+            response = requests.post(
+                url,
+                json={
+                    "chat_id": chat_id,
+                    "text": test_message,
+                    "parse_mode": "Markdown"
+                },
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                ui.notify("✅ Test message sent successfully!", type="positive")
+                self._log("INFO", "connections", "📧 Test Telegram message sent")
+            else:
+                error_msg = response.json().get('description', 'Unknown error')
+                ui.notify(f"❌ Failed to send: {error_msg}", type="negative")
+                self._log("ERROR", "connections", f"Telegram test failed: {error_msg}")
+                
+        except Exception as exc:
+            ui.notify(f"❌ Error: {str(exc)[:50]}", type="negative")
+            logger.error(f"Telegram test error: {exc}")
 
     def _build_metrics_panel(self) -> None:
         """Metrics tab: Performance and diagnostics."""
