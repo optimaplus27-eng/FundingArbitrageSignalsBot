@@ -1748,9 +1748,6 @@ class SettingsUI:
             
             # Try to reinitialize the connection
             if self.adapter is not None:
-                # Clear old status
-                self.adapter._statuses[exchange_id] = None
-                
                 # Try a simple fetch to trigger reconnection
                 await asyncio.wait_for(
                     self.adapter.fetch_many(exchange_id, [test_symbol]),
