@@ -34,6 +34,7 @@
 | Binance | `BASEUSDT` | `BTCUSDT` |
 | Bybit | `BASEUSDT` | `BTCUSDT` |
 | OKX | `BASE-USD-SWAP` | `BTC-USD-SWAP` |
+| BitGet | `BASEUSDT` | `BTCUSDT` |
 
 ### Universal Leverage Token Pattern (All Exchanges)
 
@@ -41,11 +42,11 @@
 
 Applies to **ALL exchanges** automatically:
 
-| Internal | Binance | Bybit | OKX |
-|----------|---------|-------|-----|
-| `1000SHIB/USDT` | `1000SHIB` | `1000SHIB` | `1000SHIB-USD-SWAP` |
-| `1000PEPE/USDT` | `1000PEPE` | `1000PEPE` | `1000PEPE-USD-SWAP` |
-| `1000XXX/USDT` | `1000XXX` | `1000XXX` | `1000XXX-USD-SWAP` |
+| Internal | Binance | Bybit | OKX | BitGet |
+|----------|---------|-------|-----|--------|
+| `1000SHIB/USDT` | `1000SHIB` | `1000SHIB` | `1000SHIB-USD-SWAP` | `1000SHIB` |
+| `1000PEPE/USDT` | `1000PEPE` | `1000PEPE` | `1000PEPE-USD-SWAP` | `1000PEPE` |
+| `1000XXX/USDT` | `1000XXX` | `1000XXX` | `1000XXX-USD-SWAP` | `1000XXX` |
 
 **Implementation**: Regex `^1000[A-Z]+$` automatically detects and handles any leverage token format.
 
@@ -191,6 +192,25 @@ python scripts/add_coinglass_symbols.py
    - Run `scripts/test_api_fetch.py` with real credentials
    - Confirm all symbols return valid data before enabling in production
 
+### Step-by-Step Guide for Adding New Exchange
+
+1. **Add exchange configuration** to `config/exchanges.yaml`
+
+2. **Implement REST fetcher** in `src/data/requests_fetcher.py`:
+   - Add `_fetch_[exchange_id]()` method
+   - Add exchange to `fetch()` dispatch
+
+3. **Implement WebSocket fetcher** in `src/data/ws_fetcher.py` (optional):
+   - Add `_fetch_[exchange_id]()` method
+   - Add to `handlers` dict
+
+4. **Test API connectivity:**
+```powershell
+poetry run python scripts/test_api_fetch.py
+```
+
+5. **Enable exchange** after successful testing
+
 ## Adding New Exchange
 
 ### Step-by-Step Guide
@@ -204,44 +224,91 @@ python scripts/add_coinglass_symbols.py
   - rest
   - websocket
   default_commission: 0.0005
+  commission: 0.0005
   api_key: your_api_key
   api_secret: your_api_secret
-  api_passphrase: your_passphrase  # If required
+  api_passphrase: your_passphrase  # If required (OKX, BitGet)
+  api_url: null
   market_type: futures
-  symbol_format: YOUR_FORMAT  # e.g., USDT, /USDT, -USDT-SWAP
+  symbol_format: YOUR_FORMAT  # /USDT, -USDT, USDT, etc.
   ws_dynamic: true
-  ...
+  ws_concurrency: 10
+  ws_max_concurrency: 20
+  ws_timeout: 10.0
+  ws_retries: 3
+  ws_backoff_base: 0.5
+  ws_scale_up_threshold: 0.05
+  ws_scale_down_idle: 5.0
 ```
 
-2. **Implement fetcher** in `src/data/requests_fetcher.py`:
+2. **Implement REST fetcher** in `src/data/requests_fetcher.py`:
 ```python
 def _fetch_newexchange(self, symbols: list[str]) -> list[NormalizedFundingData]:
     """Fetch funding rates from New Exchange API."""
-    # ... implementation ...
+    base_url = "https://api.newexchange.com"
+    rows = []
+    
+    for symbol in symbols:
+        base = symbol.split("/")[0]
+        # Convert to exchange format based on symbol_format
+        exchange_symbol = base + "USDT"  # Example
+        
+        response = self._session.get(
+            f"{base_url}/funding-rates",
+            params={"symbol": exchange_symbol},
+            timeout=10
+        )
+        
+        if response.status_code == 200:
+            data = response.json()
+            rows.append(NormalizedFundingData(
+                exchange_id="newexchange",
+                symbol=symbol,
+                funding_rate=float(data.get("fundingRate", 0)),
+                mark_price=float(data.get("markPrice", 0)),
+                source=self.source_kind,
+                funding_interval_minutes=480,
+                next_funding_time=None,
+            ))
+    
+    return rows
+
+# Add to fetch() dispatch:
+if exchange_id == "newexchange":
+    return self._fetch_newexchange(symbols)
 ```
 
-3. **Test API connectivity:**
+3. **Implement WebSocket fetcher** in `src/data/ws_fetcher.py` (optional):
+```python
+async def _fetch_newexchange(self, exchange_id: str, symbol: str) -> NormalizedFundingData:
+    # WebSocket implementation
+    pass
+
+# Add to handlers dict:
+"newexchange": self._fetch_newexchange,
+```
+
+4. **Test API connectivity:**
 ```powershell
 # Run diagnostic test
 poetry run python scripts/test_api_fetch.py
 
 # Expected output:
-# NewExchange: [OK]
+# NewExchange: [OK] - Fetched X rows
 ```
 
-4. **Test symbol normalization:**
+5. **Test symbol normalization:**
    - Verify each symbol converts correctly to exchange format
    - Check for 1000XXX leverage token pattern compatibility
    - Test with at least 3 symbols (BTC, ETH, one altcoin)
 
-5. **Enable exchange** after successful testing:
+6. **Enable exchange** after successful testing:
 ```yaml
 enabled: true  # Change from false to true
 ```
 
-6. **Monitor first production run:**
+7. **Monitor first production run:**
 ```powershell
-# Watch logs for errors
 poetry run python main.py --run-once
 ```
 

@@ -1054,7 +1054,7 @@ class SettingsUI:
         # Compact info tooltip
         with ui.row().classes("items-center gap-2 q-mb-sm"):
             ui.icon("info", color="primary", size="sm")
-            ui.label("API keys: Binance/Bybit/OKX — включить 'Read' permission").classes("text-caption text-grey")
+            ui.label("API keys: Binance/Bybit/OKX/BitGet — включить 'Read' permission").classes("text-caption text-grey")
 
         # Trade amount setting
         ui.separator()
@@ -1308,7 +1308,7 @@ class SettingsUI:
             ui.label("Add Exchange").classes("text-h6 q-mb-md")
             
             self._add_exchange_select = ui.select(
-                options=['binance', 'bybit', 'okx'],
+                options=['binance', 'bybit', 'okx', 'bitget'],
                 label="Select Exchange"
             ).classes("w-full q-mb-md")
             

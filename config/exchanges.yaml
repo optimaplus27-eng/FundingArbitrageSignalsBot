@@ -8,19 +8,19 @@ symbols:
   auto:
   - H/USDT
   - ESPORTS/USDT
-  - ZBT/USDT
   - SWARMS/USDT
-  - STG/USDT
+  - PUFFER/USDT
   - HOME/USDT
-  - YB/USDT
+  - OPG/USDT
+  - GUA/USDT
+  - BDX/USDT
   - BMT/USDT
-  - FRAX/USDT
-  - SPELL/USDT
-  - ACU/USDT
-  - ZKC/USDT
-  - WAXP/USDT
+  - SIREN/USDT
+  - INIT/USDT
+  - MAGMA/USDT
   - KOMA/USDT
-  - ES/USDT
+  - SAHARA/USDT
+  - PTB/USDT
 exchanges:
 - id: binance
   name: Binance

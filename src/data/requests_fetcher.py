@@ -75,6 +75,8 @@ class RequestsFetcher:
             return self._fetch_bybit(symbols)
         elif exchange_id == "okx":
             return self._fetch_okx(symbols)
+        elif exchange_id == "bitget":
+            return self._fetch_bitget(symbols)
         else:
             raise DataSourceError(f"Unsupported exchange: {exchange_id}")
 
@@ -278,6 +280,56 @@ class RequestsFetcher:
             except (ValueError, TypeError):
                 pass
         return None
+
+    def _fetch_bitget(self, symbols: list[str]) -> list[NormalizedFundingData]:
+        """Fetch funding rates from BitGet API."""
+        base_url = "https://api.bitget.com"
+        rows: list[NormalizedFundingData] = []
+        import logging
+        logger = logging.getLogger(__name__)
+
+        for symbol in symbols:
+            try:
+                # Extract base symbol: BTC/USDT -> BTC
+                base = symbol.split("/")[0]
+                
+                # BitGet requires symbol without slash: BTCUSDT
+                bitget_symbol = base + "USDT"
+
+                response = self._session.get(
+                    f"{base_url}/api/v5/swap/market/tickers",
+                    params={"instId": bitget_symbol},
+                    timeout=10
+                )
+                
+                if response.status_code != 200:
+                    logger.warning(f"BitGet API error for {symbol}: {response.status_code}")
+                    continue
+
+                data = response.json()
+
+                if data.get("code") != "0" or not data.get("data"):
+                    logger.debug(f"BitGet no data for {symbol}")
+                    continue
+
+                result = data["data"][0]
+
+                row = NormalizedFundingData(
+                    exchange_id="bitget",
+                    symbol=symbol,
+                    funding_rate=float(result.get("fundingRate", 0)),
+                    mark_price=float(result.get("markPx", 0)),
+                    source=self.source_kind,
+                    funding_interval_minutes=480,  # 8 hours for BitGet
+                    next_funding_time=None,
+                )
+                rows.append(row)
+
+            except Exception as e:
+                logger.warning(f"Failed to fetch {symbol} from BitGet: {e}")
+                continue
+
+        return rows
 
 
 def fetch_funding_rates(exchange_id: str, symbols: list[str], config: ExchangeConfig | None = None) -> list[NormalizedFundingData]:

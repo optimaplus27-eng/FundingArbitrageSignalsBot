@@ -26,11 +26,19 @@ async def main():
     print(f"   Name: {bitget_cfg.name}")
     print(f"   Enabled: {bitget_cfg.enabled}")
     print(f"   API Key: {bitget_cfg.api_key[:10]}...")
+    print(f"   API Secret: {'*' * len(bitget_cfg.api_secret)}")
+    print(f"   Passphrase: {bitget_cfg.api_passphrase}")
     print(f"   Symbol Format: {bitget_cfg.symbol_format}")
     print(f"   Commission: {bitget_cfg.commission}")
     
     # Create adapter
     adapter = FallbackAdapter.from_yaml(str(config_path))
+    
+    # Check config
+    print(f"\n[CONFIG] Exchange configs:")
+    for ex in adapter._exchanges.values():
+        has_key = bool(ex.api_key)
+        print(f"   {ex.id}: api_key={has_key}, enabled={ex.enabled}")
     
     # Test fetch
     symbols = ["BTC/USDT", "ETH/USDT"]
@@ -48,12 +56,9 @@ async def main():
     
     # Check status
     print("\n[STATUS] Exchange Status:")
-    statuses = adapter.all_statuses()
-    bitget_status = statuses.get('bitget')
-    if bitget_status:
-        print(f"   BitGet: {bitget_status.indicator}")
-        print(f"   Healthy: {bitget_status.healthy}")
-        print(f"   Last Error: {bitget_status.last_error}")
+    for ex_id in ['binance', 'bybit', 'okx', 'bitget']:
+        status = adapter.get_status(ex_id)
+        print(f"   {ex_id}: {status.indicator} (source={status.active_source})")
     
     print("\n" + "=" * 60)
 
