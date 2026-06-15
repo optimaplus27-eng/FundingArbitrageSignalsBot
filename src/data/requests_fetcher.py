@@ -303,13 +303,12 @@ class RequestsFetcher:
                 )
                 
                 if response.status_code != 200:
-                    logger.warning(f"BitGet API error for {symbol}: {response.status_code}")
-                    continue
+                    raise DataSourceError(f"BitGet API error for {symbol}: {response.status_code} - {response.text}")
 
                 data = response.json()
 
                 if data.get("code") != "0" or not data.get("data"):
-                    logger.debug(f"BitGet no data for {symbol}")
+                    logger.warning(f"BitGet no data for {symbol}: code={data.get('code')}, msg={data.get('msg')}")
                     continue
 
                 result = data["data"][0]
@@ -325,9 +324,14 @@ class RequestsFetcher:
                 )
                 rows.append(row)
 
+            except DataSourceError:
+                # Re-raise DataSourceError to trigger status update
+                raise
             except Exception as e:
-                logger.warning(f"Failed to fetch {symbol} from BitGet: {e}")
-                continue
+                raise DataSourceError(f"Failed to fetch {symbol} from BitGet: {e}")
+
+        if not rows:
+            raise DataSourceError(f"BitGet returned no data for {symbols}")
 
         return rows
 

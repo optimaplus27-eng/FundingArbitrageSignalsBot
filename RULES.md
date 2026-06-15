@@ -98,6 +98,18 @@ symbols:
 - **DO NOT** commit to git (`.gitignore` includes `config/*.yaml`)
 - Use environment variables for production
 
+### API Key Requirements by Exchange
+
+| Exchange | Required Fields | Notes |
+|----------|-----------------|-------|
+| Binance | `api_key`, `api_secret` | Public/Private mode |
+| Bybit | `api_key`, `api_secret` | Public/Private mode |
+| OKX | `api_key`, `api_secret`, `api_passphrase` | **Passphrase required** |
+| BitGet | `api_key`, `api_secret`, `api_passphrase` | **Passphrase required** |
+| Others | `api_key`, `api_secret` | Public/Private mode |
+
+**Important**: All API keys must have **"Read"** permission enabled.
+
 ## Testing
 
 ### Run Once
@@ -259,17 +271,28 @@ def _fetch_newexchange(self, symbols: list[str]) -> list[NormalizedFundingData]:
             timeout=10
         )
         
-        if response.status_code == 200:
-            data = response.json()
-            rows.append(NormalizedFundingData(
-                exchange_id="newexchange",
-                symbol=symbol,
-                funding_rate=float(data.get("fundingRate", 0)),
-                mark_price=float(data.get("markPrice", 0)),
-                source=self.source_kind,
-                funding_interval_minutes=480,
-                next_funding_time=None,
-            ))
+        if response.status_code != 200:
+            raise DataSourceError(f"NewExchange API error: {response.status_code} - {response.text}")
+        
+        data = response.json()
+        
+        if data.get("code") != "0" or not data.get("data"):
+            logger.warning(f"NewExchange no data for {symbol}")
+            continue
+        
+        result = data["data"][0]
+        rows.append(NormalizedFundingData(
+            exchange_id="newexchange",
+            symbol=symbol,
+            funding_rate=float(result.get("fundingRate", 0)),
+            mark_price=float(result.get("markPrice", 0)),
+            source=self.source_kind,
+            funding_interval_minutes=480,
+            next_funding_time=None,
+        ))
+    
+    if not rows:
+        raise DataSourceError(f"NewExchange returned no data for {symbols}")
     
     return rows
 
@@ -311,6 +334,23 @@ enabled: true  # Change from false to true
 ```powershell
 poetry run python main.py --run-once
 ```
+
+### Status Indicators
+
+After implementing, monitor the exchange status in the UI:
+
+| Status | Meaning | Action |
+|--------|---------|--------|
+| 🟢 GREEN | REST API working | Ready for production |
+| 🟡 YELLOW | WebSocket working, REST failed | Fallback mode, acceptable |
+| 🔴 RED | All sources failed | Check API keys, connectivity |
+
+**Troubleshooting RED status:**
+1. Verify API keys in `config/exchanges.yaml`
+2. Check "Read" permission is enabled
+3. Test with `scripts/test_bitget_connection.py` (adapt for your exchange)
+4. Check logs for specific error messages
+5. Verify symbol format matches exchange requirements
 
 ## Troubleshooting
 
