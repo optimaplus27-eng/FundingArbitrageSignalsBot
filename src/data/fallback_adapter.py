@@ -27,23 +27,23 @@ FetchFn = Callable[[str, str], Awaitable[list[NormalizedFundingData]]]
 
 
 @dataclass
-class SourceStatus:
-    """Per-exchange source health for UI indicators."""
-
+class ExchangeStatus:
+    """Status of an exchange connection."""
     exchange_id: str
     active_source: DataSourceKind | None = None
-    indicator: str = "🔴"
+    indicator: str = "RED"  # RED, YELLOW, GREEN
     last_error: str | None = None
     history: dict[str, str] = field(default_factory=dict)
 
     def update(self, source: DataSourceKind | None, error: str | None = None) -> None:
+        """Update status based on connection state."""
         if source is not None:
             self.active_source = source
-            self.indicator = "🟢" if source == DataSourceKind.REST else "🟡"
+            self.indicator = "GREEN" if source == DataSourceKind.REST else "YELLOW"
             self.history[source.value] = "ok"
             self.last_error = None
         else:
-            self.indicator = "🔴"
+            self.indicator = "RED"
             self.last_error = error
 
 
@@ -62,8 +62,8 @@ class FallbackAdapter:
     ) -> None:
         self._exchanges = {ex.id: ex for ex in exchanges}
         self._symbols = list(symbols or DEFAULT_SYMBOLS)
-        self._status: dict[str, SourceStatus] = {
-            ex.id: SourceStatus(exchange_id=ex.id) for ex in exchanges
+        self._status: dict[str, ExchangeStatus] = {
+            ex.id: ExchangeStatus(exchange_id=ex.id) for ex in exchanges
         }
 
         if fetchers is not None:
@@ -227,10 +227,10 @@ class FallbackAdapter:
         
         return symbol
 
-    def get_status(self, exchange_id: str) -> SourceStatus:
+    def get_status(self, exchange_id: str) -> ExchangeStatus:
         return self._status[exchange_id]
 
-    def all_statuses(self) -> dict[str, SourceStatus]:
+    def all_statuses(self) -> dict[str, ExchangeStatus]:
         return dict(self._status)
 
     @staticmethod

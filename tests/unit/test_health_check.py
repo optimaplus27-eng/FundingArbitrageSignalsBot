@@ -42,7 +42,7 @@ class TestHealthCheck:
         adapter = Mock()
         adapter.fetch_many = AsyncMock(return_value=[])
         adapter.all_statuses = Mock(return_value={})
-        adapter.get_status = Mock(return_value=Mock(indicator="🟢"))
+        adapter.get_status = Mock(return_value=Mock(indicator="GREEN"))
         return adapter
 
     @pytest.mark.asyncio
@@ -71,7 +71,7 @@ class TestHealthCheck:
         
         # Verify fetch was called
         mock_adapter.fetch_many.assert_called_once()
-        assert mock_state.source_indicators.get("binance") == "🟢"
+        assert mock_state.source_indicators.get("binance") == "GREEN"
 
     @pytest.mark.asyncio
     async def test_health_check_timeout_triggers_reconnect(self, mock_state, mock_config_manager, mock_adapter):
@@ -102,7 +102,7 @@ class TestHealthCheck:
             return []  # Subsequent calls succeed
         
         mock_adapter.fetch_many = mock_fetch
-        mock_adapter.get_status.return_value = Mock(indicator="🟢")
+        mock_adapter.get_status.return_value = Mock(indicator="GREEN")
         mock_adapter._statuses = {}
         
         # Create SettingsUI
@@ -114,7 +114,7 @@ class TestHealthCheck:
         # Verify reconnect was attempted (initial + reconnect = 2 calls)
         assert call_count >= 2
         # Status should be updated to success after reconnect
-        assert mock_state.source_indicators.get("bybit") == "🟢"
+        assert mock_state.source_indicators.get("bybit") == "GREEN"
 
     @pytest.mark.asyncio
     async def test_reconnect_success(self, mock_state, mock_config_manager, mock_adapter):
@@ -139,7 +139,7 @@ class TestHealthCheck:
             asyncio.TimeoutError(),  # Initial failure
             []  # Reconnect success
         ])
-        mock_adapter.get_status.return_value = Mock(indicator="🟢")
+        mock_adapter.get_status.return_value = Mock(indicator="GREEN")
         mock_adapter._statuses = {}
         
         # Create SettingsUI
@@ -149,7 +149,7 @@ class TestHealthCheck:
         await settings_ui._health_check_all_connections()
         
         # Verify status updated to success
-        assert mock_state.source_indicators.get("okx") == "🟢"
+        assert mock_state.source_indicators.get("okx") == "GREEN"
 
     @pytest.mark.asyncio
     async def test_reconnect_failure(self, mock_state, mock_config_manager, mock_adapter):
@@ -179,7 +179,7 @@ class TestHealthCheck:
         await settings_ui._reconnect_exchange("binance")
         
         # Verify status set to error
-        assert mock_state.source_indicators.get("binance") == "🔴"
+        assert mock_state.source_indicators.get("binance") == "RED"
 
     def test_manual_health_check_exists(self, mock_state, mock_config_manager, mock_adapter):
         """Test that manual health check button handler exists."""
@@ -198,4 +198,4 @@ class TestHealthCheck:
             settings_ui.build()
             
             # Verify timer was created for health check
-            assert mock_timer.called
+            assert mock_timer.cal

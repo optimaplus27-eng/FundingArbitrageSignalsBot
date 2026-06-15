@@ -1,7 +1,7 @@
 """Data layer: models, fallback adapters, pipeline."""
 
 from src.data.exceptions import DataSourceError
-from src.data.fallback_adapter import FallbackAdapter, SourceStatus
+from src.data.fallback_adapter import FallbackAdapter, ExchangeStatus
 from src.data.models import (
     ArbitrageSignal,
     ExchangeConfig,
@@ -14,10 +14,10 @@ __all__ = [
     "ArbitrageSignal",
     "DataSourceError",
     "ExchangeConfig",
+    "ExchangeStatus",
     "FallbackAdapter",
     "NormalizedFundingData",
     "RawFundingData",
-    "SourceStatus",
     "calculate_metrics",
     "normalize_and_group",
     "validate_raw_data",

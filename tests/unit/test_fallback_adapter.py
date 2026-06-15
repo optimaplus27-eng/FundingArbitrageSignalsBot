@@ -41,7 +41,7 @@ async def test_fallback_uses_second_source() -> None:
     adapter = FallbackAdapter(configs, rest_fetcher=fail_rest, websocket_fetcher=ok_ws)
     row = await adapter.fetch("binance", "BTC/USDT")
     assert row.source == DataSourceKind.WEBSOCKET
-    assert adapter.get_status("binance").indicator == "🟡"
+    assert adapter.get_status("binance").indicator == "YELLOW"
 
 
 @pytest.mark.asyncio
@@ -102,4 +102,4 @@ async def test_fallback_all_fail() -> None:
     adapter = FallbackAdapter(configs, rest_fetcher=fail)
     with pytest.raises(DataSourceError):
         await adapter.fetch("bybit")
-    assert adapter.get_status("bybit").indicator == "🔴"
+    assert adapter.get_status("bybit").indicator == "RED"

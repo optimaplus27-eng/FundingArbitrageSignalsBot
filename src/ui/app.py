@@ -1529,7 +1529,10 @@ class SettingsUI:
 
     def _indicator_for(self, exchange_id: str) -> str:
         """Get status indicator for exchange."""
-        return self.state.source_indicators.get(exchange_id, "⚪")
+        status = self.state.source_indicators.get(exchange_id, "RED")
+        # Map to emoji for display
+        emoji_map = {"GREEN": "🟢", "YELLOW": "🟡", "RED": "🔴", "WHITE": "⚪"}
+        return emoji_map.get(status, status)
 
     def _on_trade_amount_changed(self, value: float) -> None:
         """Handle trade amount change."""
@@ -1675,7 +1678,7 @@ class SettingsUI:
                 self.state.source_indicators[ex.id] = self.adapter.get_status(ex.id).indicator
                 self._log("INFO", "connections", f"✅ {ex.id.upper()} connection successful")
             except Exception as exc:
-                self.state.source_indicators[ex.id] = "🔴"
+                self.state.source_indicators[ex.id] = "RED"
                 logger.warning("test_connection_failed", extra={"exchange": ex.id, "error": str(exc)})
                 self._log("ERROR", "connections", f"❌ {ex.id.upper()} connection failed: {str(exc)[:50]}")
         
@@ -1728,7 +1731,7 @@ class SettingsUI:
                 
             except Exception as exc:
                 self._log("ERROR", "connections", f"❌ {ex.id.upper()} health check failed: {str(exc)[:50]}")
-                self.state.source_indicators[ex.id] = "🔴"
+                self.state.source_indicators[ex.id] = "RED"
                 await self._reconnect_exchange(ex.id, test_symbol)
     
     async def _reconnect_exchange(self, exchange_id: str, test_symbol: str = "BTC/USDT") -> None:
@@ -1760,11 +1763,11 @@ class SettingsUI:
                 
         except asyncio.TimeoutError:
             self._log("ERROR", "connections", f"❌ {exchange_id.upper()} reconnect timeout")
-            self.state.source_indicators[exchange_id] = "🔴"
+            self.state.source_indicators[exchange_id] = "RED"
 
         except Exception as exc:
             self._log("ERROR", "connections", f"❌ {exchange_id.upper()} reconnect failed: {str(exc)[:50]}")
-            self.state.source_indicators[exchange_id] = "🔴"
+            self.state.source_indicators[exchange_id] = "RED"
 
 
 def create_app(

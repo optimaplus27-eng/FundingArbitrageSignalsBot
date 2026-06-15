@@ -69,7 +69,7 @@ async def test_fallback_chain_rest_then_websocket() -> None:
     adapter = FallbackAdapter(configs, rest_fetcher=fail_rest, websocket_fetcher=ok_ws)
     row = await adapter.fetch("binance", "BTC/USDT")
     assert row.source == DataSourceKind.WEBSOCKET
-    assert adapter.get_status("binance").indicator == "🟡"
+    assert adapter.get_status("binance").indicator == "YELLOW"
 
 
 @respx.mock

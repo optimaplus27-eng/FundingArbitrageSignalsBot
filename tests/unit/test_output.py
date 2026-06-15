@@ -21,7 +21,7 @@ def _signal() -> ArbitrageSignal:
         capital=20000.0,
         total_commissions=8.0,
         liquidity_score=1.2,
-        source_status={"binance": "🟢", "bybit": "🟡"},
+        source_status={"binance": "GREEN", "bybit": "YELLOW"},
         created_at=datetime(2026, 5, 31, tzinfo=timezone.utc),
     )
 
