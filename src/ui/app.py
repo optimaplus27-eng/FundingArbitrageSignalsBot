@@ -151,13 +151,8 @@ class SettingsUI:
             ui.separator().classes("mx-2")
             ui.label("Max time to funding:").classes("text-caption text-grey")
             self._funding_time_filter = ui.select(
-                options=[
-                    ("All signals", "all"),
-                    ("Within 1 hour", "1h"),
-                    ("Within 4 hours", "4h"),
-                    ("Within 8 hours", "8h"),
-                ],
-                value="all",
+                options=["All signals", "1h", "4h", "8h"],
+                value="All signals",
                 label="Funding",
                 on_change=self._on_funding_time_filter_change,
             ).classes("w-48")
@@ -194,7 +189,7 @@ class SettingsUI:
             ui.label("Next auto-refresh: :55 every hour").classes(
                 "text-caption text-grey self-center"
             )
-            
+
         # Table with arbitrage signals
         columns = [
             {
@@ -406,13 +401,15 @@ class SettingsUI:
                 logger.debug(f"PNL filter applied: {len(sorted_signals)} -> {len(filtered_signals)} signals")
 
             # Apply funding time filter if selected
-            if hasattr(self, '_funding_time_filter') and self._funding_time_filter.value and self._funding_time_filter.value != "all":
+            if hasattr(self, '_funding_time_filter') and self._funding_time_filter.value and self._funding_time_filter.value != "All signals":
                 now = datetime.now(timezone.utc)
-                max_hours = {
+                # Map display values to hours
+                time_map = {
                     "1h": 1,
                     "4h": 4,
                     "8h": 8,
-                }.get(self._funding_time_filter.value, 8)
+                }
+                max_hours = time_map.get(self._funding_time_filter.value, 8)
                 
                 def is_within_funding_time(sig):
                     funding_time = sig.next_funding_long_time or sig.next_funding_short_time
