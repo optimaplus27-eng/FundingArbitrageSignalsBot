@@ -9,7 +9,7 @@ import pytest
 
 from src.data.exceptions import DataSourceError
 from src.data.models import DataSourceKind
-from src.data.ws_fetcher import WebSocketFetcher, _to_binance_stream, _to_okx_inst_id
+from src.data.ws_fetcher import WebSocketFetcher, SUPPORTED_WS_EXCHANGES, _to_binance_stream, _to_okx_inst_id
 
 
 def test_symbol_helpers() -> None:
@@ -24,6 +24,7 @@ async def test_binance_ws_fetch() -> None:
         "s": "BTCUSDT",
         "p": "65000.5",
         "r": "0.00010000",
+        "T": 1_700_000_000_000,
     }
     mock_ws = AsyncMock()
     mock_ws.recv = AsyncMock(return_value=json.dumps(payload))
@@ -37,6 +38,7 @@ async def test_binance_ws_fetch() -> None:
     assert rows[0].funding_rate == pytest.approx(0.0001)
     assert rows[0].mark_price == pytest.approx(65000.5)
     assert rows[0].source == DataSourceKind.WEBSOCKET
+    assert rows[0].next_funding_time is not None
 
 
 @pytest.mark.asyncio
@@ -45,7 +47,12 @@ async def test_bybit_ws_fetch() -> None:
     ticker = {
         "topic": "tickers.BTCUSDT",
         "type": "snapshot",
-        "data": {"symbol": "BTCUSDT", "fundingRate": "0.00080000", "markPrice": "65100"},
+        "data": {
+            "symbol": "BTCUSDT",
+            "fundingRate": "0.00080000",
+            "markPrice": "65100",
+            "nextFundingTime": "1700000000000",
+        },
     }
     mock_ws = AsyncMock()
     mock_ws.recv = AsyncMock(side_effect=[json.dumps(subscribe_ack), json.dumps(ticker)])
@@ -57,13 +64,20 @@ async def test_bybit_ws_fetch() -> None:
 
     assert rows[0].funding_rate == pytest.approx(0.0008)
     assert rows[0].mark_price == pytest.approx(65100.0)
+    assert rows[0].next_funding_time is not None
 
 
 @pytest.mark.asyncio
 async def test_okx_ws_fetch() -> None:
     funding = {
         "arg": {"channel": "funding-rate", "instId": "BTC-USDT-SWAP"},
-        "data": [{"instId": "BTC-USDT-SWAP", "fundingRate": "0.00005000"}],
+        "data": [
+            {
+                "instId": "BTC-USDT-SWAP",
+                "fundingRate": "0.00005000",
+                "nextFundingTime": "1700000000000",
+            }
+        ],
     }
     mark = {
         "arg": {"channel": "mark-price", "instId": "BTC-USDT-SWAP"},
@@ -79,6 +93,45 @@ async def test_okx_ws_fetch() -> None:
 
     assert rows[0].funding_rate == pytest.approx(0.00005)
     assert rows[0].mark_price == pytest.approx(65000.0)
+    assert rows[0].next_funding_time is not None
+
+
+@pytest.mark.asyncio
+async def test_bitget_ws_fetch() -> None:
+    subscribe_ack = {"event": "subscribe", "arg": {"channel": "ticker", "instId": "BTCUSDT"}}
+    ticker = {
+        "arg": {
+            "instType": "USDT-FUTURES",
+            "channel": "ticker",
+            "instId": "BTCUSDT",
+        },
+        "data": [
+            {
+                "instId": "BTCUSDT",
+                "fundingRate": "0.00012000",
+                "markPrice": "65200",
+                "nextFundingTime": "1700000000000",
+            }
+        ],
+    }
+    mock_ws = AsyncMock()
+    mock_ws.recv = AsyncMock(side_effect=[json.dumps(subscribe_ack), json.dumps(ticker)])
+    mock_ws.send = AsyncMock()
+    mock_cm = AsyncMock()
+    mock_cm.__aenter__.return_value = mock_ws
+
+    with patch("src.data.ws_fetcher.ws_connect", return_value=mock_cm):
+        rows = await WebSocketFetcher(timeout=5.0).fetch("bitget", "BTC/USDT")
+
+    assert rows[0].funding_rate == pytest.approx(0.00012)
+    assert rows[0].mark_price == pytest.approx(65200.0)
+    assert rows[0].next_funding_time is not None
+
+
+def test_supported_ws_exchanges_matches_registry() -> None:
+    from src.data.exchange_registry import SUPPORTED_WS_EXCHANGES as REGISTRY_WS
+
+    assert SUPPORTED_WS_EXCHANGES == REGISTRY_WS
 
 
 @pytest.mark.asyncio

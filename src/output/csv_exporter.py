@@ -6,6 +6,7 @@ import csv
 from datetime import datetime, timezone
 from pathlib import Path
 
+from src.data.funding_time import format_time_to_funding
 from src.data.models import ArbitrageSignal
 
 CSV_COLUMNS = [
@@ -21,6 +22,8 @@ CSV_COLUMNS = [
     "total_commissions",
     "liquidity_score",
     "funding_interval_minutes",
+    "long_funding_in",
+    "short_funding_in",
     "next_funding_long_time",
     "next_funding_short_time",
     "created_at",
@@ -50,5 +53,11 @@ class CsvExporter:
             writer.writeheader()
             for signal in signals:
                 row = signal.model_dump_serializable()
+                row["long_funding_in"] = format_time_to_funding(
+                    signal.next_funding_long_time
+                )
+                row["short_funding_in"] = format_time_to_funding(
+                    signal.next_funding_short_time
+                )
                 writer.writerow({col: row.get(col, "") for col in CSV_COLUMNS})
         return path

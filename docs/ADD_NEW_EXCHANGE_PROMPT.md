@@ -32,6 +32,22 @@ Limit: [количество или "none"]
 
 ---
 
+## ✅ ШАГ 0: Реестр бирж (обязательно)
+
+**Файл**: `src/data/exchange_registry.py`
+
+```python
+SUPPORTED_EXCHANGES = frozenset({..., "[exchange_id]"})
+# Если нужен passphrase:
+PASSPHRASE_EXCHANGES = frozenset({..., "[exchange_id]"})
+```
+
+Все списки REST/WS/UI берутся из этого файла. **Не** дублировать хардкод `["binance", "bybit", ...]` в UI.
+
+**Таймауты**: `src/data/connection_utils.py` → `fetch_timeout_seconds(ex)` использует `ex.ws_timeout` для health-check, test connections и reconnect — без веток `if exchange == "bitget"`.
+
+---
+
 ## ✅ ШАГ 1: Добавить в RequestsFetcher
 
 **Файл**: `src/data/requests_fetcher.py`
@@ -94,7 +110,10 @@ def _fetch_[exchange_id](self, symbols: list[str]) -> list[NormalizedFundingData
                 mark_price=float(result.get("[MARK_PRICE_FIELD]", 0)),
                 source=self.source_kind,
                 funding_interval_minutes=480,  # [ADAPT: 8 hours usually]
-                next_funding_time=None,  # [PARSE IF AVAILABLE]
+                next_funding_time=resolve_next_funding_time(
+                    self._parse_next_funding_time(result),
+                    480,
+                ),
             )
             rows.append(row)
             
@@ -134,6 +153,42 @@ SYMBOL_ALIASES = {
 
 ---
 
+## ✅ ШАГ 1.5: WebSocket fetcher (обязательно)
+
+**Файл**: `src/data/ws_fetcher.py`
+
+Для **каждой** подключённой биржи нужен WS-обработчик с временем до фандинга:
+
+```python
+async def _fetch_[exchange_id](self, exchange_id: str, symbol: str) -> NormalizedFundingData:
+    # Подписка на ticker / funding channel биржи
+    # ...
+    return _build_ws_row(
+        exchange_id,
+        symbol,
+        funding_rate=_parse_float(data.get("fundingRate"), "funding_rate"),
+        mark_price=_parse_float(data.get("markPrice"), "mark_price"),
+        next_funding_raw=data.get("nextFundingTime"),  # или nextFundTime
+    )
+
+# В классе WebSocketFetcher.fetch() — handlers:
+"[exchange_id]": self._fetch_[exchange_id],
+
+# Реестр: добавить id в SUPPORTED_EXCHANGES (exchange_registry.py)
+```
+
+**Тест** (`tests/unit/test_ws_fetcher.py`):
+
+```python
+@pytest.mark.asyncio
+async def test_[exchange_id]_ws_fetch() -> None:
+    # mock ws_connect ...
+    rows = await WebSocketFetcher(timeout=5.0).fetch("[exchange_id]", "BTC/USDT")
+    assert rows[0].next_funding_time is not None
+```
+
+---
+
 ## ✅ ШАГ 2: Добавить в config/exchanges.yaml
 
 ```yaml
@@ -165,9 +220,26 @@ SYMBOL_ALIASES = {
 
 ## ✅ ШАГ 3: Обновить тесты
 
-**Файл**: `scripts/test_api_fetch.py`
+### 3.0 Parity (`tests/unit/test_exchange_parity.py`)
 
-### 3.1 Добавить тест для новой биржи
+Убедиться, что новая биржа есть в `SUPPORTED_EXCHANGES` и есть методы `_fetch_[id]` в REST и WS.
+
+### 3.1 REST mock (`tests/unit/test_[exchange_id]_rest_fetch.py` или общий файл)
+
+```python
+@respx.mock
+def test_[exchange_id]_rest_fetch():
+    # mock HTTP, assert funding_rate, mark_price, next_funding_time
+```
+
+### 3.2 Health check (`tests/unit/test_health_check.py`)
+
+```python
+async def test_health_check_success_[exchange_id](...):
+    # enabled exchange, assert fetch_many called, indicator GREEN
+```
+
+### 3.3 Скрипт (`scripts/test_api_fetch.py`)
 
 ```python
 async def test_[exchange_id]_fetch():
@@ -206,7 +278,7 @@ async def test_[exchange_id]_fetch():
     print(f"✅ [Exchange Name] fetch test passed: {len(results)} symbols")
 ```
 
-### 3.2 Добавить в main()
+### 3.4 Добавить в main() скрипта
 
 ```python
 async def main():
@@ -275,7 +347,17 @@ Get-Content data\signals\current.csv | Select-String "[exchange_id]"
 
 ## 📊 ЧЕК-ЛИСТ ЗАВЕРШЕНИЯ
 
+- [ ] Id добавлен в `src/data/exchange_registry.py` (`SUPPORTED_EXCHANGES`)
+- [ ] UI Add Exchange использует `SUPPORTED_EXCHANGES` (не хардкод списка)
+- [ ] Health/test/reconnect используют `fetch_timeout_seconds(ex)`
 - [ ] Метод `_fetch_[exchange_id]()` добавлен в `RequestsFetcher`
+- [ ] `next_funding_time` заполняется в REST (parse + `resolve_next_funding_time`)
+- [ ] Метод `_fetch_[exchange_id]()` добавлен в `ws_fetcher.py`
+- [ ] Биржа добавлена в `handlers` ws_fetcher + `SUPPORTED_EXCHANGES`
+- [ ] Тест `test_exchange_parity` проходит для всех бирж
+- [ ] Тест `test_[exchange_id]_rest_fetch` (respx)
+- [ ] Тест `test_health_check_success_[exchange_id]`
+- [ ] Тест `test_[exchange_id]_ws_fetch()` проверяет `next_funding_time`
 - [ ] Метод вызывается из `fetch()`
 - [ ] Конфиг добавлен в `exchanges.yaml`
 - [ ] API ключи сохранены (не коммитить!)

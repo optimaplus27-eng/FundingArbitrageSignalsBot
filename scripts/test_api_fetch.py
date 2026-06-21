@@ -185,6 +185,49 @@ async def test_okx_fetch():
         return False
 
 
+async def test_bitget_fetch():
+    """Test fetching funding data from BitGet (loads config from exchanges.yaml)."""
+    from src.utils.config_manager import ConfigManager
+
+    cfg = ConfigManager().load()
+    bitget_cfg = next((ex for ex in cfg.exchanges if ex.id == "bitget"), None)
+    if bitget_cfg is None:
+        print("Bitget not configured — skipping")
+        return True
+
+    fetcher = APIRESTFetcher(bitget_cfg)
+    symbols = ["BTC/USDT", "ETH/USDT"]
+
+    print("Testing BitGet API fetch...")
+    print(f"Symbols: {symbols}")
+    print()
+
+    try:
+        results = await fetcher.fetch("bitget", symbols)
+
+        print(f"[SUCCESS] Fetched {len(results)} rows")
+        print()
+
+        for row in results:
+            print(f"  {row.symbol}:")
+            print(f"    Funding Rate: {row.funding_rate:.6f} ({row.funding_rate * 100:.4f}%)")
+            print(f"    Mark Price: ${row.mark_price:,.2f}")
+            if row.next_funding_time:
+                from datetime import datetime, timezone
+
+                now = datetime.now(timezone.utc)
+                delta = row.next_funding_time - now
+                hours = delta.total_seconds() / 3600
+                print(f"    Next Funding: In {hours:.1f}h")
+            print()
+
+        return len(results) > 0
+
+    except Exception as e:
+        print(f"[FAILED] {e}")
+        return False
+
+
 async def main():
     print("=" * 60)
     print("API FETCH TEST - Real Credentials")
@@ -204,7 +247,11 @@ async def main():
     results["OKX"] = await test_okx_fetch()
     print("-" * 60)
     print()
-    
+
+    results["BitGet"] = await test_bitget_fetch()
+    print("-" * 60)
+    print()
+
     print("=" * 60)
     print("SUMMARY")
     print("=" * 60)

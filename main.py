@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import signal
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 import structlog
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from dotenv import load_dotenv
 from nicegui import app as ng_app
 from nicegui import ui
 
@@ -22,12 +24,15 @@ from src.utils.config_manager import ConfigManager
 from src.utils.logging_setup import setup_logging
 from src import __version__ as bot_version
 
+# Load environment variables from .env file
+load_dotenv()
+
 log = structlog.get_logger(__name__)
 
 
 def get_base_path() -> Path:
     """Get base path for bundled application (PyInstaller) or development."""
-    if getattr(sys, 'frozen', False):
+    if getattr(sys, "frozen", False):
         # Running as bundled executable (PyInstaller)
         # type: ignore[attr-defined]
         return Path(sys._MEIPASS)  # type: ignore
@@ -56,9 +61,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--log-level", default="INFO")
-    parser.add_argument("--run-once", action="store_true", help="Run one cycle and exit")
-    parser.add_argument("--no-ui", action="store_true", help="Scheduler only, no NiceGUI")
-    parser.add_argument("--env-ci", action="store_true", help="Fail startup if env check fails")
+    parser.add_argument(
+        "--run-once", action="store_true", help="Run one cycle and exit"
+    )
+    parser.add_argument(
+        "--no-ui", action="store_true", help="Scheduler only, no NiceGUI"
+    )
+    parser.add_argument(
+        "--env-ci", action="store_true", help="Fail startup if env check fails"
+    )
     parser.add_argument("--version", action="store_true", help="Show version and exit")
     return parser.parse_args()
 
@@ -80,39 +91,47 @@ def build_orchestrator(app_state: AppState) -> tuple[Orchestrator, AsyncIOSchedu
         id="signal_cycle",
         replace_existing=True,
     )
-    
-    # CoinGlass auto-update - every minute
-    async def coinglass_update() -> None:
-        try:
-            from scripts.coinglass_scraper import parse_coinglass_frarbitrage
-            from src.utils.config_manager import ConfigManager
-            
-            manager = ConfigManager(CONFIG_PATH)
-            cfg = manager.load()
-            enabled_exchanges = [ex.id for ex in cfg.exchanges if ex.enabled]
-            
-            if len(enabled_exchanges) >= 2:
-                new_symbols = await parse_coinglass_frarbitrage(top_n=15)
-                if new_symbols:
-                    cfg.symbols.auto = new_symbols
-                    manager.save(cfg)
-                    log.info("coinglass_auto_update", count=len(new_symbols), symbols=new_symbols)
-        except Exception:
-            log.exception("coinglass_update_error")
-    
-    scheduler.add_job(
-        coinglass_update,
-        CronTrigger(minute='*'),  # Every minute
-        id="coinglass_update",
-        replace_existing=True,
-    )
+
+    if os.getenv("FUNDING_BOT_COINGLASS_AUTO", "true").lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+
+        async def coinglass_update() -> None:
+            try:
+                from scripts.coinglass_scraper import parse_coinglass_frarbitrage
+
+                manager = ConfigManager(CONFIG_PATH)
+                cfg = manager.load()
+                enabled_exchanges = [ex.id for ex in cfg.exchanges if ex.enabled]
+
+                if len(enabled_exchanges) >= 2:
+                    new_symbols = await parse_coinglass_frarbitrage(top_n=15)
+                    if new_symbols:
+                        manager.set_auto_symbols(new_symbols)
+                        log.info(
+                            "coinglass_auto_update",
+                            count=len(new_symbols),
+                            symbols=new_symbols,
+                        )
+            except Exception:
+                log.exception("coinglass_update_error")
+
+        scheduler.add_job(
+            coinglass_update,
+            CronTrigger(minute="*/30"),
+            id="coinglass_update",
+            replace_existing=True,
+        )
 
     return orchestrator, scheduler
 
 
 def main() -> None:
     args = parse_args()
-    
+
     # Handle --version flag
     if args.version:
         print(f"Funding Arbitrage Signals Bot v{bot_version}")
@@ -127,10 +146,15 @@ def main() -> None:
         if args.env_ci:
             sys.exit(env_code)
 
+    # Create ConfigManager with security check enabled for initial load
+    config_manager = ConfigManager(CONFIG_PATH)
+    # Run security check once at startup
+    config_manager.load(run_security_check=True)
+    
     adapter = FallbackAdapter.from_yaml(str(CONFIG_PATH))
 
     if args.no_ui or args.run_once:
-        app_state = AppState(config=ConfigManager(CONFIG_PATH).load())
+        app_state = AppState(config=config_manager.load())
     else:
         app_state = create_app(config_path=CONFIG_PATH, adapter=adapter)
 
@@ -154,9 +178,15 @@ def main() -> None:
         return
 
     if args.no_ui:
+
         async def run_headless() -> None:
             scheduler.start()
-            log.info("scheduler_started", cron="every_minute", mode="headless")
+            log.info(
+                "scheduler_started",
+                signal_cycle="minute_30",
+                coinglass="every_30_minutes",
+                mode="headless",
+            )
             await asyncio.Event().wait()
 
         try:
@@ -170,18 +200,36 @@ def main() -> None:
     @ng_app.on_startup
     async def start_scheduler() -> None:
         scheduler.start()
-        log.info("scheduler_started", cron="every_minute", mode="ui")
+        log.info(
+            "scheduler_started",
+            signal_cycle="minute_30",
+            coinglass="every_30_minutes",
+            mode="ui",
+        )
 
     ng_app.on_shutdown(shutdown_scheduler)
 
-    ui.run(
-        host=args.host,
-        port=args.port,
-        reload=False,
-        title="Funding Arbitrage Signals",
-        show=True,
-        storage_secret="cache_buster_v3",
-    )
+    log.info("ui_starting", host=args.host, port=args.port)
+    print(f"\n   Starting UI on http://{'127.0.0.1' if args.host == '0.0.0.0' else args.host}:{args.port}")
+    if args.host == "0.0.0.0":
+        print("   (available on all network interfaces)")
+    print("   Press Ctrl+C to stop\n")
+
+    try:
+        # show=True opens browser automatically, False for remote/headless
+        show_browser = args.host == "0.0.0.0"  # Don't open browser when binding to all interfaces
+        ui.run(
+            host=args.host,
+            port=args.port,
+            reload=False,
+            title="Funding Arbitrage Signals",
+            show=show_browser,
+            storage_secret="cache_buster_v3",
+        )
+    except Exception as e:
+        log.error("ui_startup_failed", error=str(e))
+        print(f"❌ Failed to start UI: {e}")
+        raise
 
 
 def run_ui_main():
@@ -192,7 +240,7 @@ def run_ui_main():
 def run_cli_main():
     """Entry point for 'funding-bot-cli' command - single cycle."""
     # Parse args manually for CLI mode
-    sys.argv = [sys.argv[0], '--run-once']
+    sys.argv = [sys.argv[0], "--run-once"]
     main()
 
 

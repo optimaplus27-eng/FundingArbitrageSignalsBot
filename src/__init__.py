@@ -1,6 +1,6 @@
 """Funding Arbitrage Signals Bot package."""
 
-__version__ = "1.2.0"
+__version__ = "1.4.1-MVP"
 
 
 def get_version() -> str:

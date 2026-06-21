@@ -2,11 +2,41 @@
 
 Async funding-rate arbitrage signal generator (no trade execution).
 
-**Version: 1.0.0**
+**Version: 1.2.0-MVP**
 
 ## Status: MVP Production Ready ✅
 
-**93 tests passing** | Production-ready with real data | 3 exchanges (binance, bybit, okx) | Real-time signals
+**97 tests passing** | Production-ready with real data | 4 exchanges (binance, bybit, okx, bitget) | Real-time signals
+
+## 🔒 Security First
+
+**IMPORTANT:** This bot requires API credentials. Follow these security practices:
+
+1. **Never commit secrets to git** - All API keys/secrets must be in `.env` file
+2. **Use placeholders in config** - `config/exchanges.yaml` uses `${VAR_NAME}` syntax
+3. **Run security check before first run**:
+   ```bash
+   python scripts/security_check.py
+   ```
+4. **Rotate exposed keys immediately** - If you previously committed secrets
+
+### Quick Setup
+
+```bash
+# 1. Copy environment template
+cp .env.example .env
+
+# 2. Edit .env with your real API credentials
+#    Get API keys from: binance.com, bybit.com, okx.com, bitget.com
+
+# 3. Run security validation
+python scripts/security_check.py
+
+# 4. Start the bot
+python main.py --ui
+```
+
+See [docs/MVP_STATUS.md](docs/MVP_STATUS.md) for detailed security checklist.
 
 ## Quick Start
 
@@ -83,12 +113,13 @@ python main.py
 
 ## Features
 
-✅ **3 Exchanges**: binance, bybit, okx  
+✅ **4 Exchanges**: binance, bybit, okx, bitget  
 ✅ **Configurable Symbols**: BTC, ETH, SOL + custom via UI (input: `BTC` → saved as `BTC/USDT`)  
 ✅ **Symbol Format Normalization**: Support `/USDT`, `-USDT`, `USDT`, `.USDT.P` per-exchange  
 ✅ **Arbitrage Signals**: Pairwise funding rate comparison with ROI calculation  
 ✅ **WebSocket Fetcher**: Async, with dynamic autoscaling + exponential backoff  
-✅ **Fallback Chain**: REST → WebSocket → Web (graceful degradation)  
+✅ **Fallback Chain**: REST → WebSocket → CoinGlass (graceful degradation)  
+✅ **CoinGlass Fallback**: Auto-uses CoinGlass when API returns funding_rate=0 or empty data  
 ✅ **Per-Exchange Config**: Tunable concurrency, timeout, retries, autoscaling, symbol format  
 ✅ **Web UI**: NiceGUI dashboard for settings + symbol management  
 ✅ **CSV Export**: Save signals to data/signals/  
@@ -205,3 +236,34 @@ WebSocket scaling parameters in `config/exchanges.yaml`:
 | `ws_max_concurrency` | `20` | Maximum concurrent requests |
 | `ws_scale_up_threshold` | `0.05` | Wait time (s) to trigger scale-up |
 | `ws_scale_down_idle` | `5.0` | Idle time (s) before scale-down |
+
+## CoinGlass Fallback
+
+The bot automatically uses CoinGlass FrArbitrage as a fallback when exchange APIs return `funding_rate=0` or empty data.
+
+### How It Works
+
+1. **Primary sources**: REST API → WebSocket (per exchange)
+2. **Fallback trigger**: When >50% of symbols have zero funding rates
+3. **CoinGlass fetch**: Parses funding rates from CoinGlass FrArbitrage page
+4. **Merge**: Replaces zero-rate data with CoinGlass values
+
+### Benefits
+
+- ✅ Captures arbitrage opportunities for low-cap tokens (H/USDT, ESPORTS/USDT, etc.)
+- ✅ No configuration needed — automatic fallback
+- ✅ Cached for 60 seconds to avoid excessive scraping
+
+### Limitations
+
+- Requires Playwright (`playwright` package)
+- Headless browser scraping (slower than API)
+- CoinGlass page structure changes may break scraper
+
+### Example Log Output
+
+```
+INFO Detected 5 symbols with zero funding, trying CoinGlass fallback
+INFO CoinGlass fallback: fetched 10 rows for binance
+INFO CoinGlass parsing successful: 15 symbols updated
+```

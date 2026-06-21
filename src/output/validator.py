@@ -15,7 +15,7 @@ def pre_output_validation(signals: list[ArbitrageSignal]) -> bool:
     Checks per CODE_RULES.md:
     1. ArbitrageSignal serializes without errors
     2. net_profit > 0 and pnl_pct > 0
-    3. No duplicate symbols (top-10 constraint)
+    3. No duplicate symbols
     4. spread_fund != 0
 
     Args:
@@ -26,10 +26,6 @@ def pre_output_validation(signals: list[ArbitrageSignal]) -> bool:
     """
     if not signals:
         logger.warning("pre_output_validation: empty signal list")
-        return False
-
-    if len(signals) > 10:
-        logger.error("pre_output_validation: more than 10 signals in batch")
         return False
 
     seen_symbols: set[str] = set()

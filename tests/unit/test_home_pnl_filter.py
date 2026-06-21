@@ -127,28 +127,38 @@ class TestSignalSorting:
 
     def test_sort_by_pnl_when_funding_equal(self):
         """Test that higher PNL is prioritized when funding times are equal."""
+        from src.core.signal_filters import sort_signals_by_funding_and_pnl
+        from src.data.models import ArbitrageSignal
+
         now = datetime.now(timezone.utc)
-        signals = [
-            create_test_signal(symbol="BTC/USDT", pnl_pct=1.0, next_funding_minutes=60),
-            create_test_signal(symbol="ETH/USDT", pnl_pct=2.5, next_funding_minutes=60),
-            create_test_signal(symbol="SOL/USDT", pnl_pct=1.8, next_funding_minutes=60),
-        ]
+        funding_at = now + timedelta(minutes=60)
+        signals = []
+        for symbol, pnl in [("BTC/USDT", 1.0), ("ETH/USDT", 2.5), ("SOL/USDT", 1.8)]:
+            signals.append(
+                ArbitrageSignal(
+                    symbol=symbol,
+                    leg_long_exchange="binance",
+                    leg_short_exchange="bybit",
+                    funding_rate_long=0.0001,
+                    funding_rate_short=0.00005,
+                    spread_fund=0.00005,
+                    net_profit=pnl * 10,
+                    pnl_pct=pnl,
+                    capital=10000.0,
+                    total_commissions=10.0,
+                    liquidity_score=0.5,
+                    source_status={"binance": "ok", "bybit": "ok"},
+                    funding_interval_minutes=480,
+                    next_funding_long_time=funding_at,
+                    next_funding_short_time=funding_at,
+                )
+            )
 
-        def sort_key(sig):
-            funding_time = sig.next_funding_long_time or sig.next_funding_short_time
-            if funding_time is None:
-                return (1, float("inf"), -sig.pnl_pct)
-            time_to_funding = max((funding_time - now).total_seconds() / 3600, 0.0)
-            within_1h = 0 if time_to_funding <= 1 else 1
-            # Primary: within 1h, Secondary: time to funding, Tertiary: PNL desc
-            return (within_1h, round(time_to_funding, 6), -sig.pnl_pct)
+        sorted_signals = sort_signals_by_funding_and_pnl(signals, now=now)
 
-        sorted_signals = sorted(signals, key=sort_key)
-
-        # Higher PNL should come first when funding times are equal
-        assert sorted_signals[0].pnl_pct == 2.5, f"Expected 2.5, got {sorted_signals[0].pnl_pct}"
-        assert sorted_signals[1].pnl_pct == 1.8, f"Expected 1.8, got {sorted_signals[1].pnl_pct}"
-        assert sorted_signals[2].pnl_pct == 1.0, f"Expected 1.0, got {sorted_signals[2].pnl_pct}"
+        assert sorted_signals[0].pnl_pct == 2.5
+        assert sorted_signals[1].pnl_pct == 1.8
+        assert sorted_signals[2].pnl_pct == 1.0
 
 
 class TestFundingTimeFilter:

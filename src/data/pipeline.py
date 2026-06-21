@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 import numpy as np
 import pandas as pd
 from pydantic import ValidationError
@@ -40,8 +38,38 @@ def validate_raw_data(df: pd.DataFrame) -> pd.DataFrame:
                 symbol=str(row["symbol"]),
                 funding_rate=float(row["funding_rate"]),
                 mark_price=float(row["mark_price"]),
-                open_interest=float(row["open_interest"]) if pd.notna(row["open_interest"] if "open_interest" in row.index else None) else None,
-                volume_24h=float(row["volume_24h"]) if pd.notna(row["volume_24h"] if "volume_24h" in row.index else None) else None,
+                open_interest=(
+                    float(row["open_interest"])
+                    if pd.notna(
+                        row["open_interest"] if "open_interest" in row.index else None
+                    )
+                    else None
+                ),
+                volume_24h=(
+                    float(row["volume_24h"])
+                    if pd.notna(
+                        row["volume_24h"] if "volume_24h" in row.index else None
+                    )
+                    else None
+                ),
+                funding_interval_minutes=(
+                    int(row["funding_interval_minutes"])
+                    if pd.notna(
+                        row["funding_interval_minutes"]
+                        if "funding_interval_minutes" in row.index
+                        else None
+                    )
+                    else 480
+                ),
+                next_funding_time=(
+                    row["next_funding_time"]
+                    if pd.notna(
+                        row["next_funding_time"]
+                        if "next_funding_time" in row.index
+                        else None
+                    )
+                    else None
+                ),
             )
             valid_rows.append(model.model_dump())
         except (ValidationError, ValueError, TypeError):
@@ -66,6 +94,8 @@ def normalize_and_group(df: pd.DataFrame) -> pd.DataFrame:
         "mark_price": "mean",
         "open_interest": "sum",
         "volume_24h": "sum",
+        "funding_interval_minutes": "first",
+        "next_funding_time": "min",
     }
     present = {k: v for k, v in agg.items() if k in out.columns}
     grouped = (
@@ -86,8 +116,8 @@ def calculate_metrics(df: pd.DataFrame) -> pd.DataFrame:
     vol = pd.to_numeric(out.get("volume_24h", 0), errors="coerce").fillna(0.0)
     out["liquidity_score"] = np.where(vol > 0, oi / vol, 0.0)
     if "funding_rate" in out.columns:
-        out["stability_index"] = (
-            out.groupby("symbol")["funding_rate"].transform(lambda s: float(s.var()) if len(s) > 1 else 0.0)
+        out["stability_index"] = out.groupby("symbol")["funding_rate"].transform(
+            lambda s: float(s.var()) if len(s) > 1 else 0.0
         )
     else:
         out["stability_index"] = 0.0

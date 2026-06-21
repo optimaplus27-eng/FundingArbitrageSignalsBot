@@ -6,6 +6,7 @@ import logging
 import os
 from urllib.parse import quote
 
+from src.data.funding_time import format_time_to_funding
 from src.data.models import ArbitrageSignal
 
 logger = logging.getLogger(__name__)
@@ -24,10 +25,14 @@ def format_signal_message(signal: ArbitrageSignal) -> str:
     long_status = signal.source_status.get(signal.leg_long_exchange, "unknown")
     short_status = signal.source_status.get(signal.leg_short_exchange, "unknown")
     url = _coinglass_url(signal.symbol)
+    long_in = format_time_to_funding(signal.next_funding_long_time)
+    short_in = format_time_to_funding(signal.next_funding_short_time)
     return (
         f"📊 *{signal.symbol}* Funding Arbitrage\n"
         f"🟢 Long: `{signal.leg_long_exchange}` ({signal.funding_rate_long:.4%}) [{long_status}]\n"
+        f"⏱ Long funding in: *{long_in}*\n"
         f"🔴 Short: `{signal.leg_short_exchange}` ({signal.funding_rate_short:.4%}) [{short_status}]\n"
+        f"⏱ Short funding in: *{short_in}*\n"
         f"💰 PNL: *{signal.net_profit:.0f} USDT*\n"
         f"📈 ROI: *{signal.pnl_pct:.3f}%*\n"
         f"💧 Liquidity: {signal.liquidity_score:.2f}\n"
@@ -51,8 +56,8 @@ class TelegramNotifier:
         chat_id: str | None = None,
         max_signals_per_message: int = 5,
     ) -> None:
-        self.bot_token = bot_token or os.getenv("TELEGRAM_BOT_TOKEN", "")
-        self.chat_id = chat_id or os.getenv("TELEGRAM_CHAT_ID", "")
+        self.bot_token = bot_token or ""  # Only use explicit token, never fall back to env
+        self.chat_id = chat_id or ""
         self.max_signals_per_message = max_signals_per_message
 
     def is_configured(self) -> bool:
@@ -146,6 +151,7 @@ class TelegramNotifier:
             Number of log messages sent
         """
         if not self.is_configured() or not logs:
+            logger.warning(f"send_batched_logs skipped: configured={self.is_configured()}, logs_count={len(logs)}")
             return 0
         
         # Default filters - send all if None
@@ -158,6 +164,8 @@ class TelegramNotifier:
                 "signals": True,
             }
         
+        logger.info(f"send_batched_logs: processing {len(logs)} logs with filters={filters}")
+        
         sent_count = 0
         # Group logs by category
         grouped_logs: dict[str, list[str]] = {}
@@ -167,19 +175,24 @@ class TelegramNotifier:
             level = log.get("level", "INFO")
             message = log.get("message", "")
             
-            # Apply filters
+            # Apply filters - check level first, then category
             should_send = False
-            if filters.get(level):
+            if level == "ERROR" and filters.get("ERROR"):
+                should_send = True
+            elif level == "WARNING" and filters.get("WARNING"):
                 should_send = True
             elif filters.get(category):
                 should_send = True
             
             if not should_send:
+                logger.debug(f"send_batched_logs: filtered out [{level}] {category}: {message[:50]}")
                 continue
             
             if category not in grouped_logs:
                 grouped_logs[category] = []
             grouped_logs[category].append(f"[{level}] {message}")
+        
+        logger.info(f"send_batched_logs: {len(grouped_logs)} categories to send: {list(grouped_logs.keys())}")
         
         # Send grouped logs
         from telegram import Bot
@@ -190,15 +203,18 @@ class TelegramNotifier:
             full_message = f"*{category.upper()}*\n{formatted_messages}"
             
             try:
+                logger.info(f"send_batched_logs: sending to category '{category}', {len(messages)} messages")
                 await bot.send_message(
                     chat_id=self.chat_id,
                     text=full_message,
                     parse_mode="Markdown",
                 )
                 sent_count += 1
+                logger.info(f"send_batched_logs: sent to '{category}'")
             except Exception as e:
-                logger.error(f"Telegram batch log send failed for {category}: {e}")
+                logger.error(f"Telegram batch log send failed for {category}: {e}", exc_info=True)
         
+        logger.info(f"send_batched_logs: total sent={sent_count}")
         return sent_count
 
     async def test_connection(self) -> bool:

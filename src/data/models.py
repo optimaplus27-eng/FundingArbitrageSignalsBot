@@ -29,6 +29,8 @@ class RawFundingData(BaseModel):
     open_interest: float | None = None
     volume_24h: float | None = None
     timestamp: datetime | None = None
+    funding_interval_minutes: int = Field(default=480, ge=1)
+    next_funding_time: datetime | None = None
 
     @field_validator("funding_rate")
     @classmethod
@@ -60,7 +62,9 @@ class NormalizedFundingData(BaseModel):
     volume_24h: float = Field(default=0.0, ge=0.0)
     source: DataSourceKind
     fetched_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    funding_interval_minutes: int = Field(default=480, ge=1)  # Default 8 hours for most exchanges
+    funding_interval_minutes: int = Field(
+        default=480, ge=1
+    )  # Default 8 hours for most exchanges
     next_funding_time: datetime | None = None
 
 
@@ -79,13 +83,16 @@ class ExchangeConfig(BaseModel):
     # API credentials (optional, for authenticated endpoints)
     api_key: str | None = Field(default=None, description="API key for exchange")
     api_secret: str | None = Field(default=None, description="API secret for exchange")
-    api_passphrase: str | None = Field(default=None, description="API passphrase for exchange (required for OKX, BitGet)")
+    api_passphrase: str | None = Field(
+        default=None,
+        description="API passphrase for exchange (required for OKX, BitGet)",
+    )
     api_url: str | None = Field(default=None, description="Custom API URL (optional)")
 
     # Market type: spot or futures (futures needed for funding rates)
     market_type: Literal["spot", "futures", "swap"] = Field(
         default="futures",
-        description="Market type: spot, futures, or swap (required for funding rates)"
+        description="Market type: spot, futures, or swap (required for funding rates)",
     )
 
     # WebSocket fetcher tuning (per-exchange overrides)
@@ -106,7 +113,9 @@ class ExchangeConfig(BaseModel):
     )
 
     def effective_commission(self) -> float:
-        return self.commission if self.commission is not None else self.default_commission
+        return (
+            self.commission if self.commission is not None else self.default_commission
+        )
 
     def normalize_symbol(self, raw_symbol: str) -> str:
         """Нормализовать символ в стандартный формат BTC/USDT."""
@@ -125,13 +134,13 @@ class ExchangeConfig(BaseModel):
         # Найти и извлечь base часть (всё до USDT)
         idx = symbol.find("USDT")
         base = symbol[:idx]
-        
+
         # Очистить от разделителей в конце base
         base = base.rstrip("-./")
-        
+
         if not base:
             return symbol
-        
+
         return f"{base}/USDT"
 
 

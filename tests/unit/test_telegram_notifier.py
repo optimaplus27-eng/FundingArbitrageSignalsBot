@@ -133,6 +133,7 @@ class TestTelegramSignalFormatting:
         assert "5 USDT" in message
         assert "0.050%" in message
         assert "Coinglass" in message
+        assert "funding in" in message.lower()
 
     def test_format_batch_message(self):
         """Test batch signal formatting."""

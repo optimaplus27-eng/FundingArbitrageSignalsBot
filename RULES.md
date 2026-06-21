@@ -198,6 +198,8 @@ python scripts/add_coinglass_symbols.py
 4. **Check OKX whitelist** before adding new symbols
 5. **Keep config in sync** with exchange API changes
 6. **When adding a new exchange:**
+   - Add id to `src/data/exchange_registry.py` (`SUPPORTED_EXCHANGES`)
+   - Use `fetch_timeout_seconds(ex)` for health/test/reconnect (no per-exchange hardcoded timeouts)
    - Execute API test to verify connectivity
    - Test symbol normalization for each symbol
    - Verify API key permissions (Read access required)
@@ -206,15 +208,21 @@ python scripts/add_coinglass_symbols.py
 
 ### Step-by-Step Guide for Adding New Exchange
 
+0. **Register exchange** in `src/data/exchange_registry.py`:
+   - Add to `SUPPORTED_EXCHANGES` (REST + WS must match)
+   - Add to `PASSPHRASE_EXCHANGES` if API passphrase is required
+
 1. **Add exchange configuration** to `config/exchanges.yaml`
 
 2. **Implement REST fetcher** in `src/data/requests_fetcher.py`:
    - Add `_fetch_[exchange_id]()` method
    - Add exchange to `fetch()` dispatch
 
-3. **Implement WebSocket fetcher** in `src/data/ws_fetcher.py` (optional):
+3. **Implement WebSocket fetcher** in `src/data/ws_fetcher.py` (**обязательно** для всех подключённых бирж):
    - Add `_fetch_[exchange_id]()` method
-   - Add to `handlers` dict
+   - Add to `handlers` dict (list is driven by `SUPPORTED_WS_EXCHANGES` in `exchange_registry.py`)
+   - **Обязательно** заполнять `next_funding_time` через `_build_ws_row()` (API timestamp или `resolve_next_funding_time()`)
+   - Добавить unit-тест в `tests/unit/test_ws_fetcher.py` с проверкой `next_funding_time is not None`
 
 4. **Test API connectivity:**
 ```powershell
@@ -288,7 +296,10 @@ def _fetch_newexchange(self, symbols: list[str]) -> list[NormalizedFundingData]:
             mark_price=float(result.get("markPrice", 0)),
             source=self.source_kind,
             funding_interval_minutes=480,
-            next_funding_time=None,
+            next_funding_time=resolve_next_funding_time(
+                self._parse_next_funding_time(result),
+                480,
+            ),
         ))
     
     if not rows:
@@ -301,13 +312,19 @@ if exchange_id == "newexchange":
     return self._fetch_newexchange(symbols)
 ```
 
-3. **Implement WebSocket fetcher** in `src/data/ws_fetcher.py` (optional):
+3. **Implement WebSocket fetcher** in `src/data/ws_fetcher.py` (**обязательно**):
 ```python
 async def _fetch_newexchange(self, exchange_id: str, symbol: str) -> NormalizedFundingData:
-    # WebSocket implementation
-    pass
+    # Парсить nextFundingTime из WS payload
+    return _build_ws_row(
+        exchange_id,
+        symbol,
+        funding_rate=...,
+        mark_price=...,
+        next_funding_raw=payload.get("nextFundingTime"),
+    )
 
-# Add to handlers dict:
+# handlers + SUPPORTED_WS_EXCHANGES:
 "newexchange": self._fetch_newexchange,
 ```
 
@@ -348,7 +365,7 @@ After implementing, monitor the exchange status in the UI:
 **Troubleshooting RED status:**
 1. Verify API keys in `config/exchanges.yaml`
 2. Check "Read" permission is enabled
-3. Test with `scripts/test_bitget_connection.py` (adapt for your exchange)
+3. Test with `scripts/test_api_fetch.py` (includes all exchanges from config)
 4. Check logs for specific error messages
 5. Verify symbol format matches exchange requirements
 

@@ -44,7 +44,7 @@ FROM python:3.11-slim AS final
 LABEL maintainer="Funding Arbitrage Team"
 LABEL org.opencontainers.image.title="Funding Arbitrage Signals Bot"
 LABEL org.opencontainers.image.description="Async funding-rate arbitrage signal generator"
-LABEL org.opencontainers.image.version="1.1.0"
+LABEL org.opencontainers.image.version="1.2.0-MVP"
 
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1 \

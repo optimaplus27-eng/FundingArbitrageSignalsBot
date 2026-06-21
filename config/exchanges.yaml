@@ -6,21 +6,21 @@ symbols:
   - BTC/USDT
   - ETH/USDT
   auto:
-  - H/USDT
-  - ESPORTS/USDT
-  - SWARMS/USDT
-  - PUFFER/USDT
-  - HOME/USDT
-  - OPG/USDT
-  - GUA/USDT
-  - BDX/USDT
-  - BMT/USDT
   - SIREN/USDT
-  - INIT/USDT
-  - MAGMA/USDT
   - KOMA/USDT
-  - SAHARA/USDT
-  - PTB/USDT
+  - ACE/USDT
+  - AMAT/USDT
+  - H/USDT
+  - WAVES/USDT
+  - TNSR/USDT
+  - BTR/USDT
+  - US/USDT
+  - ZIG/USDT
+  - ROAM/USDT
+  - ESPORTS/USDT
+  - GUA/USDT
+  - RNBW/USDT
+  - IWM/USDT
 exchanges:
 - id: binance
   name: Binance
@@ -33,7 +33,7 @@ exchanges:
   commission: 0.0005
   api_key: W2DqwLxy3YQ8fKF2XZNOBeD7iWVbvo2wn6y3B7twpfOAL789cGvbMLWXMfzyZl8Y
   api_secret: V4VBsJhv9D8ZW06pKKdVZRyx8hzEKsUeWwBaPSNY2J08Ph0tVZAjQuB3VOhYSckO
-  api_passphrase: null
+  api_passphrase: ''
   api_url: null
   market_type: futures
   ws_dynamic: false
@@ -52,11 +52,11 @@ exchanges:
   - rest
   - websocket
   - web
-  default_commission: 0.00055
-  commission: 0.00055
+  default_commission: 0.0006
+  commission: 0.0006
   api_key: pCARKBUkGGdf59uWJR
   api_secret: ZeAFeZ8kLvBo5G89botyP87FxXAnFpuj9VZT
-  api_passphrase: null
+  api_passphrase: ''
   api_url: null
   market_type: futures
   ws_dynamic: false
@@ -73,6 +73,8 @@ exchanges:
   enabled: true
   priority:
   - rest
+  - websocket
+  - web
   default_commission: 0.0005
   commission: 0.0005
   api_key: 666a9bf7-fc52-4400-b425-59cb29316b78
@@ -116,8 +118,14 @@ notifications:
   telegram:
     enabled: true
     bot_token: 8900568760:AAGtIgFJICL0fCoe-y0b5Ou608PWXZUIh38
-    chat_id: 8037233474
+    chat_id: '8037233474'
     max_signals_per_message: 5
+    notify_types:
+      errors: true
+      warnings: true
+      connections: true
+      coinglass: true
+      signals: true
   email:
     enabled: false
     smtp_server: smtp.gmail.com
@@ -126,3 +134,7 @@ notifications:
     sender_password: ''
     recipient_email: ''
     subject_prefix: '[Funding Arbitrage]'
+  home:
+    sort_by_funding_first: true
+    min_net_profit: 10.0
+    funding_time_filter: All signals

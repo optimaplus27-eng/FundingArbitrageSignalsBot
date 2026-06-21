@@ -190,12 +190,72 @@ class TestHealthCheck:
         assert callable(settings_ui._manual_health_check)
 
     def test_health_check_timer_configured(self, mock_state, mock_config_manager, mock_adapter):
-        """Test that health check timer is configured."""
+        """Health check timer is wired in _setup_initial_refresh at 60s."""
+        import inspect
+
+        from src.ui.app import SettingsUI
+
+        source = inspect.getsource(SettingsUI._setup_initial_refresh)
+        assert "_health_check_timer = ui.timer" in source
+        assert "_health_check_all_connections" in source
+        assert "60.0" in source
+
+    @pytest.mark.asyncio
+    async def test_health_check_success_bitget(self, mock_state, mock_config_manager, mock_adapter):
+        """Bitget uses the same health-check path and ws_timeout as other exchanges."""
+        exchange = ExchangeConfig(
+            id="bitget",
+            name="BitGet",
+            enabled=True,
+            priority=["rest"],
+            default_commission=0.0006,
+            ws_concurrency=10,
+            ws_timeout=10.0,
+            ws_retries=3,
+            market_type="futures",
+            symbol_format="USDT",
+            api_passphrase="test",
+        )
+        mock_state.config.exchanges.append(exchange)
+
         settings_ui = SettingsUI(mock_state, mock_config_manager, mock_adapter)
-        
-        # Build method creates the timer
-        with patch('nicegui.ui.timer') as mock_timer:
-            settings_ui.build()
-            
-            # Verify timer was created for health check
-            assert mock_timer.cal
+        await settings_ui._health_check_all_connections()
+
+        mock_adapter.fetch_many.assert_called_once()
+        assert mock_state.source_indicators.get("bitget") == "GREEN"
+
+    @pytest.mark.asyncio
+    async def test_reconnect_bitget_uses_config_timeout(
+        self, mock_state, mock_config_manager, mock_adapter
+    ):
+        """Reconnect uses fetch_timeout_seconds(ex.ws_timeout), not a hardcoded value."""
+        exchange = ExchangeConfig(
+            id="bitget",
+            name="BitGet",
+            enabled=True,
+            priority=["rest"],
+            default_commission=0.0006,
+            ws_concurrency=10,
+            ws_timeout=12.0,
+            ws_retries=3,
+            market_type="futures",
+            symbol_format="USDT",
+        )
+        mock_config_manager.load.return_value.exchanges.append(exchange)
+
+        timeouts: list[float] = []
+        original_wait_for = asyncio.wait_for
+
+        async def capture_wait_for(coro, timeout=None, **kwargs):
+            if timeout is not None:
+                timeouts.append(timeout)
+            return await original_wait_for(coro, timeout=timeout, **kwargs)
+
+        mock_adapter.fetch_many = AsyncMock(return_value=[])
+        mock_adapter.get_status.return_value = Mock(indicator="GREEN")
+
+        settings_ui = SettingsUI(mock_state, mock_config_manager, mock_adapter)
+        with patch("src.ui.app.asyncio.wait_for", side_effect=capture_wait_for):
+            await settings_ui._reconnect_exchange("bitget")
+
+        assert timeouts == [12.0]

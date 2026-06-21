@@ -314,10 +314,16 @@ class DefaultWSFetcher(BaseFetcher):
                 self._autoscale_monitor(sem, self._concurrency, self._scale_down_idle)
             )
 
-        results = await asyncio.gather(*(one(sym) for sym in symbols))
+        try:
+            results = await asyncio.gather(*(one(sym) for sym in symbols))
+        finally:
+            if monitor_task:
+                monitor_task.cancel()
+                try:
+                    await monitor_task
+                except asyncio.CancelledError:
+                    pass
 
-        if monitor_task:
-            monitor_task.cancel()
         rows = [r for r in results if r is not None]
         if not rows:
             raise DataSourceError(f"WebSocket fetch returned no data for {exchange_id}")
@@ -546,3 +552,139 @@ class CustomFetcher(BaseFetcher):
             return rows
         else:
             return await self._fetch_fn(exchange_id, symbols)
+
+
+class CoinGlassFundingFetcher(BaseFetcher):
+    """
+    Fallback fetcher using CoinGlass FrArbitrage for funding rates.
+    
+    Used when exchange APIs return funding_rate=0 or empty data.
+    Parses funding rates from CoinGlass and maps to exchange legs.
+    """
+
+    def __init__(self) -> None:
+        self._cache: dict[str, tuple[float, list[NormalizedFundingData]]] = {}
+        self._cache_ttl = 60.0  # Cache validity in seconds
+
+    @property
+    def source_kind(self) -> DataSourceKind:
+        return DataSourceKind.WEB
+
+    async def fetch(
+        self,
+        exchange_id: str,
+        symbols: list[str],
+    ) -> list[NormalizedFundingData]:
+        """
+        Fetch funding rates from CoinGlass for specified symbols.
+        
+        Only returns data when exchange API failed (funding_rate=0 or empty).
+        Maps CoinGlass arbitrage pairs to individual exchange legs.
+        """
+        import time
+        from scripts.coinglass_scraper import parse_coinglass_funding_rates
+
+        # Check cache
+        now = time.time()
+        cache_key = ",".join(sorted(symbols))
+        if cache_key in self._cache:
+            cached_time, cached_data = self._cache[cache_key]
+            if now - cached_time < self._cache_ttl:
+                # Return cached data for this exchange's symbols
+                return [d for d in cached_data if d.exchange_id == exchange_id]
+
+        # Parse CoinGlass
+        try:
+            rows = await parse_coinglass_funding_rates(symbols, top_n=50)
+            
+            if not rows:
+                raise DataSourceError("CoinGlass returned no funding data")
+
+            # Convert to NormalizedFundingData for each exchange leg
+            results: list[NormalizedFundingData] = []
+            exchange_map = {
+                "binance": "binance",
+                "bybit": "bybit",
+                "okx": "okx",
+                "bitget": "bitget",
+            }
+
+            for row in rows:
+                # Create entries for both long and short exchanges
+                for leg_exchange, funding_rate in [
+                    (row.long_exchange, row.long_funding_rate),
+                    (row.short_exchange, row.short_funding_rate),
+                ]:
+                    mapped_exchange = exchange_map.get(leg_exchange.lower())
+                    if not mapped_exchange or mapped_exchange != exchange_id:
+                        continue
+
+                    # Only include if symbol matches requested
+                    if row.symbol not in symbols:
+                        continue
+
+                    results.append(NormalizedFundingData(
+                        exchange_id=exchange_id,
+                        symbol=row.symbol,
+                        funding_rate=funding_rate,
+                        mark_price=0.0,  # CoinGlass doesn't provide mark price directly
+                        open_interest=row.open_interest,
+                        volume_24h=0.0,
+                        source=DataSourceKind.WEB,
+                        funding_interval_minutes=480,
+                        next_funding_time=self._parse_settlement(row.time_to_settlement),
+                    ))
+
+            if results:
+                self._cache[cache_key] = (now, results)
+                self._prune_cache(now)
+                logger.info(
+                    f"CoinGlass fallback: fetched {len(results)} rows for {exchange_id}"
+                )
+                return results
+
+            raise DataSourceError(f"No CoinGlass data for exchange {exchange_id}")
+
+        except Exception as e:
+            logger.warning(f"CoinGlass fetch failed for {exchange_id}: {e}")
+            raise DataSourceError(f"CoinGlass fallback failed: {e}")
+
+    def _parse_settlement(self, time_str: str) -> datetime | None:
+        """Parse settlement time string like '00:06:26' to datetime."""
+        if not time_str:
+            return None
+        try:
+            parts = time_str.split(":")
+            if len(parts) != 3:
+                return None
+            hours = int(parts[0])
+            minutes = int(parts[1])
+            seconds = int(parts[2])
+            # Validate time ranges
+            if hours < 0 or hours > 23 or minutes < 0 or minutes > 59 or seconds < 0 or seconds > 59:
+                return None
+            now = datetime.now(timezone.utc)
+            from datetime import timedelta
+            return now + timedelta(hours=hours, minutes=minutes, seconds=seconds)
+        except (ValueError, IndexError):
+            pass
+        return None
+
+    def _prune_cache(self, now: float) -> None:
+        """Drop expired entries and cap cache size."""
+        expired = [
+            key
+            for key, (cached_at, _) in self._cache.items()
+            if now - cached_at >= self._cache_ttl
+        ]
+        for key in expired:
+            del self._cache[key]
+        max_entries = 20
+        if len(self._cache) > max_entries:
+            oldest = sorted(self._cache, key=lambda k: self._cache[k][0])
+            for key in oldest[: len(self._cache) - max_entries]:
+                del self._cache[key]
+
+    def clear_cache(self) -> None:
+        """Clear the funding rate cache."""
+        self._cache.clear()

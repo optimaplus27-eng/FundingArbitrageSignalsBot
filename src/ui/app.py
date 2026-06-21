@@ -15,8 +15,15 @@ import pandas as pd
 from nicegui import ui
 
 from src.core.signal_engine import SignalEngine, SignalEngineConfig
+from src.data.connection_utils import fetch_timeout_seconds
+from src.data.exchange_registry import SUPPORTED_EXCHANGES
 from src.data.fallback_adapter import FallbackAdapter
 from src.data.models import ExchangeConfig
+from src.ui.home_settings import (
+    DEFAULT_MIN_NET_PROFIT,
+    get_home_settings,
+    with_home_settings,
+)
 from src.utils.config_manager import AppConfig, ConfigManager
 from src.utils.metrics import get_metrics
 from src import __version__ as bot_version
@@ -90,6 +97,15 @@ class SettingsUI:
         self._edit_dialog: ui.dialog | None = None
         self._add_dialog: ui.dialog | None = None
         self._current_edit_exchange_id: str | None = None
+        self._home_refresh_lock = asyncio.Lock()
+
+    def _persist_home_settings(self, **updates: Any) -> None:
+        """Save Home tab filter preferences to config.notifications.home."""
+        self.state.config = with_home_settings(self.state.config, **updates)
+        try:
+            self.manager.save(self.state.config)
+        except Exception as exc:
+            logger.warning(f"Failed to save home settings: {exc}")
 
     def build(self) -> None:
         ui.label("Funding Arbitrage Signals Bot").classes("text-h4")
@@ -131,28 +147,35 @@ class SettingsUI:
             ui.label("📊 Top Arbitrage Opportunities").classes("text-h5")
             ui.label(f"v{bot_version}").classes("text-caption text-grey self-start")
 
+        home_settings = get_home_settings(self.state.config)
+
         # Settings row with top_n selector
         with ui.row().classes("items-center gap-4 q-mb-md flex-wrap"):
             ui.label("Number of signals:").classes("text-caption text-grey")
+            top_n_options = {0: "All", **{i: str(i) for i in range(1, 11)}}
             self._top_n_selector = ui.select(
-                options=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+                options=top_n_options,
                 value=self.state.config.top_n_signals,
                 label="Top N",
                 on_change=self._on_top_n_change,
             ).classes("w-32")
             ui.label("Sort by:").classes("text-caption text-grey")
             self._sort_by_funding = ui.checkbox(
-                "Next funding first", on_change=self._on_sort_change
+                "Next funding first",
+                value=home_settings["sort_by_funding_first"],
+                on_change=self._on_sort_change,
             )
             ui.separator().classes("mx-2")
-            self._show_only_positive_pnl = ui.checkbox(
-                "PNL > 0 only", value=True, on_change=self._on_pnl_filter_change
+            self._min_pnl_filter = ui.checkbox(
+                "PNL > 10 only",
+                value=home_settings["min_net_profit"] >= DEFAULT_MIN_NET_PROFIT,
+                on_change=self._on_pnl_filter_change,
             ).classes("text-caption")
             ui.separator().classes("mx-2")
             ui.label("Max time to funding:").classes("text-caption text-grey")
             self._funding_time_filter = ui.select(
                 options=["All signals", "1h", "4h", "8h"],
-                value="All signals",
+                value=home_settings["funding_time_filter"],
                 label="Funding",
                 on_change=self._on_funding_time_filter_change,
             ).classes("w-48")
@@ -261,7 +284,8 @@ class SettingsUI:
 
     def _on_top_n_change(self, e) -> None:
         """Handle top_n selection change."""
-        value = int(e.args) if e.args else 10
+        raw = e.args if e.args is not None else 10
+        value = int(raw) if not isinstance(raw, int) else raw
         self.state.config = self.state.config.model_copy(
             update={"top_n_signals": value}
         )
@@ -273,25 +297,36 @@ class SettingsUI:
 
     def _on_sort_change(self, e) -> None:
         """Handle sort by funding change."""
+        self._persist_home_settings(
+            sort_by_funding_first=self._sort_by_funding.value
+        )
         asyncio.create_task(self._refresh_home_data())
 
     def _on_pnl_filter_change(self, e) -> None:
         """Handle PNL filter checkbox change."""
-        logger.debug(f"PNL filter changed to: {self._show_only_positive_pnl.value}")
+        min_profit = DEFAULT_MIN_NET_PROFIT if self._min_pnl_filter.value else 0.0
+        self._persist_home_settings(min_net_profit=min_profit)
         asyncio.create_task(self._refresh_home_data())
 
     def _on_funding_time_filter_change(self, e) -> None:
         """Handle funding time filter change."""
-        logger.debug(f"Funding time filter changed to: {self._funding_time_filter.value}")
+        self._persist_home_settings(
+            funding_time_filter=self._funding_time_filter.value
+        )
         asyncio.create_task(self._refresh_home_data())
 
     async def _refresh_home_data(self) -> None:
         """Fetch and display top N arbitrage signals."""
         from nicegui import context as ng_context
-        
+
+        async with self._home_refresh_lock:
+            await self._refresh_home_data_impl(ng_context)
+
+    async def _refresh_home_data_impl(self, ng_context) -> None:
         try:
             cfg = self.manager.load()
             self.state.config = cfg
+            home_settings = get_home_settings(cfg)
             
             # Get symbols using all_symbols property (handles both SymbolConfig and list)
             symbols = cfg.all_symbols if hasattr(cfg, 'all_symbols') and cfg.all_symbols else []
@@ -306,11 +341,7 @@ class SettingsUI:
             # Final fallback to defaults
             if not symbols:
                 symbols = ["BTC/USDT", "ETH/USDT"]
-                logger.info(f"_refresh_home_data: using default symbols {symbols}")
 
-            logger.debug(f"_refresh_home_data: symbols_count={len(symbols)}, symbols={symbols[:5]}")
-
-            # Ensure adapter is initialized
             if self.adapter is None:
                 logger.warning("_refresh_home_data: adapter is None, creating from config")
                 self.adapter = FallbackAdapter.from_yaml(str(self.manager.path))
@@ -325,13 +356,12 @@ class SettingsUI:
 
             self.adapter.set_symbols(symbols)
             fetched = await self._fetch_with_fallback(symbols)
-
-            logger.debug(f"_refresh_home_data: fetched count={len(fetched) if fetched else 0}")
+            used_demo_fetch = False
 
             if not fetched:
-                # Always fall back to demo data when real data is unavailable
+                # Fall back to demo data only when no real market data is available
                 fetched = self._get_demo_data()
-                logger.info("_refresh_home_data: using demo data")
+                used_demo_fetch = True
                 if ng_context.slot_stack:
                     ui.notify("Showing demo data (no real market data)", type="info")
 
@@ -365,26 +395,36 @@ class SettingsUI:
             df_metrics = calculate_metrics(df)
 
             top_n = cfg.top_n_signals
-            engine = SignalEngine(
-                SignalEngineConfig(
-                    trade_amount_per_leg=cfg.trade_amount_per_leg,
-                    liquidity_threshold=cfg.liquidity_threshold,
-                    top_n=top_n,
-                )
-            )
             active_ids = [ex.id for ex in cfg.exchanges if ex.enabled]
-            all_signals = engine.generate_signals(
-                df_metrics, active_exchange_ids=active_ids
+            source_status = {
+                ex_id: status.indicator
+                for ex_id, status in self.adapter.all_statuses().items()
+            }
+            from src.core.signal_filters import slice_for_display
+            from src.core.signal_pipeline import SignalFilterOptions, build_filtered_signals
+
+            filtered_signals = build_filtered_signals(
+                df_metrics,
+                trade_amount_per_leg=cfg.trade_amount_per_leg,
+                liquidity_threshold=cfg.liquidity_threshold,
+                active_exchange_ids=active_ids,
+                source_status=source_status,
+                filter_options=SignalFilterOptions(
+                    min_net_profit=home_settings["min_net_profit"],
+                    require_positive_pnl=False,
+                    funding_time_filter=home_settings["funding_time_filter"],
+                    sort_by_funding_first=home_settings["sort_by_funding_first"],
+                ),
             )
 
-            if not all_signals and self._demo_mode_enabled():
+            if not filtered_signals and self._demo_mode_enabled() and used_demo_fetch:
                 if ng_context.slot_stack:
                     ui.notify(
                         "No profitable arbitrage opportunities, showing demo", type="info"
                     )
-                all_signals = self._generate_realistic_signals(df_metrics)
+                filtered_signals = self._generate_realistic_signals(df_metrics)
 
-            if not all_signals:
+            if not filtered_signals:
                 self._home_data = []
                 self._update_home_table([])
                 self._update_home_metrics([])
@@ -392,37 +432,7 @@ class SettingsUI:
                     ui.notify("No profitable arbitrage opportunities", type="info")
                 return
 
-            sorted_signals = self._sort_signals_by_funding_and_pnl(all_signals)
-
-            # Apply PNL filter if checkbox is enabled
-            filtered_signals = sorted_signals
-            if hasattr(self, '_show_only_positive_pnl') and self._show_only_positive_pnl.value:
-                filtered_signals = [sig for sig in sorted_signals if sig.pnl_pct > 0]
-                logger.debug(f"PNL filter applied: {len(sorted_signals)} -> {len(filtered_signals)} signals")
-
-            # Apply funding time filter if selected
-            if hasattr(self, '_funding_time_filter') and self._funding_time_filter.value and self._funding_time_filter.value != "All signals":
-                now = datetime.now(timezone.utc)
-                # Map display values to hours
-                time_map = {
-                    "1h": 1,
-                    "4h": 4,
-                    "8h": 8,
-                }
-                max_hours = time_map.get(self._funding_time_filter.value, 8)
-                
-                def is_within_funding_time(sig):
-                    funding_time = sig.next_funding_long_time or sig.next_funding_short_time
-                    if funding_time is None:
-                        return False
-                    time_to_funding = (funding_time - now).total_seconds() / 3600
-                    return time_to_funding <= max_hours
-                
-                filtered_signals = [
-                    sig for sig in filtered_signals 
-                    if is_within_funding_time(sig)
-                ]
-                logger.debug(f"Funding time filter applied (<= {max_hours}h): {len(sorted_signals)} -> {len(filtered_signals)} signals")
+            display_signals = slice_for_display(filtered_signals, top_n)
 
             self._home_data = [
                 {
@@ -441,14 +451,19 @@ class SettingsUI:
                     "liquidity": f"{sig.liquidity_score:.2f}",
                     "_signal": sig,
                 }
-                for sig in filtered_signals[:top_n]
+                for sig in display_signals
             ]
             self._update_home_table(self._home_data)
             self._update_home_metrics(self._home_data)
+            csv_path = self._persist_home_csv(display_signals)
+            alert_result = await self._dispatch_home_telegram(filtered_signals)
             if ng_context.slot_stack:
-                ui.notify(
-                    f"Data refreshed - {len(self._home_data)} signals", type="positive"
-                )
+                msg = f"Data refreshed - {len(self._home_data)} signals"
+                if csv_path is not None:
+                    msg += f" | CSV: {csv_path.name}"
+                if alert_result.get("telegram_sent"):
+                    msg += " | Telegram sent"
+                ui.notify(msg, type="positive")
 
         except Exception as e:
             logger.error(f"Failed to refresh home data: {e}")
@@ -487,20 +502,56 @@ class SettingsUI:
         self._home_avg_pnl.set_text(f"{avg:.2f}%")
         self._home_total_signals.set_text(str(len(data)))
 
+    def _load_alerts_config(self):
+        from src.output.alerts_config import AlertsConfig, load_alerts_config
+
+        return load_alerts_config(Path("config/alerts.yaml"))
+
+    def _persist_home_csv(
+        self,
+        signals: list[Any],
+        *,
+        archive: bool = False,
+    ) -> Path | None:
+        """Write filtered signals via CsvExporter (current.csv or timestamped archive)."""
+        from src.output.csv_exporter import CsvExporter
+
+        if not signals:
+            return None
+
+        alerts = self._load_alerts_config()
+        if not archive and not alerts.csv_enabled:
+            return None
+
+        filename = "current.csv"
+        if archive:
+            filename = f"arbitrage_signals_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+
+        path = CsvExporter(alerts.csv_output_dir, filename=filename).export(signals)
+        return path
+
+    async def _dispatch_home_telegram(self, signals: list[Any]) -> dict[str, Any]:
+        """Send full filtered list to Telegram only (not logged)."""
+        from src.output.telegram_signal_dispatch import dispatch_telegram_signals
+
+        cfg = self.manager.load()
+        alerts = self._load_alerts_config()
+        return await dispatch_telegram_signals(signals, cfg, alerts)
+
     def _export_csv(self) -> None:
-        """Export signals to CSV."""
+        """Export displayed signals to timestamped CSV."""
         if not self._home_data:
             ui.notify("No data to export", type="warning")
             return
 
-        rows = [
-            {k: v for k, v in row.items() if k != "_signal"} for row in self._home_data
+        display_signals = [
+            row["_signal"] for row in self._home_data if "_signal" in row
         ]
-        df = pd.DataFrame(rows)
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"arbitrage_signals_{timestamp}.csv"
-        df.to_csv(filename, index=False)
-        ui.notify(f"Exported to {filename}", type="positive")
+        path = self._persist_home_csv(display_signals, archive=True)
+        if path is None:
+            ui.notify("Export failed", type="negative")
+            return
+        ui.notify(f"Exported {len(display_signals)} signals to {path}", type="positive")
 
     async def _fetch_with_fallback(self, symbols: list[str]) -> list[Any]:
         """Fetch data with fallback chain."""
@@ -509,23 +560,15 @@ class SettingsUI:
         return await self._do_fetch(symbols)
 
     async def _do_fetch(self, symbols: list[str]) -> list[Any]:
-        """Actual fetch implementation."""
+        """Fetch across all enabled exchanges in parallel (same as orchestrator)."""
         if self.adapter is None:
             return []
 
-        fetched = []
-        for ex in self.state.config.exchanges:
-            if not ex.enabled:
-                continue
-            try:
-                data = await asyncio.wait_for(
-                    self.adapter.fetch_many(ex.id, symbols), timeout=15.0
-                )
-                fetched.extend(data)
-            except Exception as e:
-                logger.warning(f"Fetch failed for {ex.id}: {e}")
-
-        return fetched
+        try:
+            return await self.adapter.fetch_all_enabled(symbols)
+        except Exception as e:
+            logger.warning(f"Fetch failed: {e}")
+            return []
 
     def _get_demo_data(self) -> list[Any]:
         """Get demo data for testing."""
@@ -576,33 +619,11 @@ class SettingsUI:
             ),
         ]
 
-    def _sort_signals_by_funding_and_pnl(self, signals: list[Any]) -> list[Any]:
-        """Sort signals by funding time and PNL."""
-
-        def sort_key(sig):
-            funding_time = sig.next_funding_long_time or sig.next_funding_short_time
-            if funding_time is None:
-                return (1, float("inf"), -sig.pnl_pct)
-            now = datetime.now(timezone.utc)
-            time_to_funding = max((funding_time - now).total_seconds() / 3600, 0.0)
-            within_1h = 0 if time_to_funding <= 1 else 1
-            return (within_1h, time_to_funding, -sig.pnl_pct)
-
-        return sorted(signals, key=sort_key)
-
     def _format_time_to_funding(self, dt: datetime | None) -> str:
         """Format time to next funding."""
-        if dt is None:
-            return "—"
-        now = datetime.now(timezone.utc)
-        diff = (dt - now).total_seconds()
-        if diff < 0:
-            return "now"
-        hours = int(diff / 3600)
-        minutes = int((diff % 3600) / 60)
-        if hours > 0:
-            return f"{hours}h {minutes}m"
-        return f"{minutes}m"
+        from src.data.funding_time import format_time_to_funding
+
+        return format_time_to_funding(dt)
 
     def _demo_mode_enabled(self) -> bool:
         """Return whether the UI may display generated demo signals."""
@@ -1743,6 +1764,16 @@ class SettingsUI:
         if hasattr(self, "_coinglass_last_update"):
             self._coinglass_last_update.set_text(status_text)
 
+        if hasattr(self, "_coinglass_status_indicator"):
+            if success:
+                self._coinglass_status_indicator.set_text(
+                    f"Status: OK (+{symbols_added} symbols)"
+                )
+            else:
+                self._coinglass_status_indicator.set_text(
+                    f"Status: Failed — {error or 'Unknown error'}"
+                )
+
         # Log the update
         self._log("INFO", "coinglass", status_text)
 
@@ -2150,7 +2181,7 @@ class SettingsUI:
             ui.label("Add Exchange").classes("text-h6 q-mb-md")
 
             self._add_exchange_select = ui.select(
-                options=["binance", "bybit", "okx", "bitget"], label="Select Exchange"
+                options=sorted(SUPPORTED_EXCHANGES), label="Select Exchange"
             ).classes("w-full q-mb-md")
 
             with ui.row().classes("gap-2"):
@@ -2364,6 +2395,8 @@ class SettingsUI:
         # Save config
         try:
             self.manager.save(self.state.config)
+            if self.adapter is not None:
+                self.adapter.reload_from_config(self.state.config)
             self._edit_dialog.close()
             self._render_connections_table()
             ui.notify(f"Exchange {ex.id} updated", type="positive")
@@ -2586,6 +2619,11 @@ class SettingsUI:
                 cfg = self.manager.set_auto_symbols(new_symbols)
                 self.state.config = cfg
 
+                if self.adapter is not None:
+                    updated_symbols = cfg.all_symbols
+                    if updated_symbols:
+                        self.adapter.set_symbols(updated_symbols)
+
                 # Refresh the symbols panel to show updated auto list
                 self._refresh_symbols_display()
 
@@ -2630,13 +2668,24 @@ class SettingsUI:
         for ex in cfg.exchanges:
             if not ex.enabled:
                 continue
+            timeout = fetch_timeout_seconds(ex)
             try:
-                await self.adapter.fetch_many(ex.id, [test_symbol])
+                await asyncio.wait_for(
+                    self.adapter.fetch_many(ex.id, [test_symbol]),
+                    timeout=timeout,
+                )
                 self.state.source_indicators[ex.id] = self.adapter.get_status(
                     ex.id
                 ).indicator
                 self._log(
                     "INFO", "connections", f"✅ {ex.id.upper()} connection successful"
+                )
+            except asyncio.TimeoutError:
+                self.state.source_indicators[ex.id] = "RED"
+                self._log(
+                    "ERROR",
+                    "connections",
+                    f"❌ {ex.id.upper()} connection timeout ({timeout:.0f}s)",
                 )
             except Exception as exc:
                 self.state.source_indicators[ex.id] = "RED"
@@ -2650,6 +2699,7 @@ class SettingsUI:
                     f"❌ {ex.id.upper()} connection failed: {str(exc)[:50]}",
                 )
 
+        self._render_connections_table()
         ui.timer(
             0.1,
             lambda: ui.notify("Connection test completed", type="positive"),
@@ -2690,9 +2740,10 @@ class SettingsUI:
                 continue
 
             try:
-                # Try to fetch with timeout (15s for BitGet, 10s for others)
+                # Try to fetch with timeout from exchange config
                 import asyncio
-                timeout = 15.0 if ex.id == "bitget" else 10.0
+
+                timeout = fetch_timeout_seconds(ex)
 
                 await asyncio.wait_for(
                     self.adapter.fetch_many(ex.id, [test_symbol]),
@@ -2743,9 +2794,12 @@ class SettingsUI:
 
             # Try to reinitialize the connection
             if self.adapter is not None:
-                # Try a simple fetch to trigger reconnection
+                cfg = self.manager.load()
+                ex = next((e for e in cfg.exchanges if e.id == exchange_id), None)
+                timeout = fetch_timeout_seconds(ex) if ex else 10.0
                 await asyncio.wait_for(
-                    self.adapter.fetch_many(exchange_id, [test_symbol]), timeout=15.0
+                    self.adapter.fetch_many(exchange_id, [test_symbol]),
+                    timeout=timeout,
                 )
 
                 # Success

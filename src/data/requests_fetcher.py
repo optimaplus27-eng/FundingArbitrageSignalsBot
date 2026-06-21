@@ -7,8 +7,11 @@ import hmac
 import hashlib
 import time
 import re
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
+
+from src.data.exchange_registry import BITGET_API_SUCCESS_CODES
+from src.data.funding_time import parse_timestamp, resolve_next_funding_time
 
 from src.data.exceptions import DataSourceError
 from src.data.models import DataSourceKind, NormalizedFundingData, ExchangeConfig
@@ -115,7 +118,10 @@ class RequestsFetcher:
                     mark_price=float(data.get("markPrice", 0)),
                     source=self.source_kind,
                     funding_interval_minutes=480,  # 8 hours for Binance
-                    next_funding_time=self._parse_next_funding_time(data),
+                    next_funding_time=resolve_next_funding_time(
+                        self._parse_next_funding_time(data),
+                        480,
+                    ),
                 )
                 rows.append(row)
 
@@ -167,7 +173,10 @@ class RequestsFetcher:
                     mark_price=float(result.get("indexPrice", 0)),
                     source=self.source_kind,
                     funding_interval_minutes=480,  # 8 hours
-                    next_funding_time=None,
+                    next_funding_time=resolve_next_funding_time(
+                        self._parse_next_funding_time(result),
+                        480,
+                    ),
                 )
                 rows.append(row)
 
@@ -261,7 +270,10 @@ class RequestsFetcher:
                     mark_price=mark_price,
                     source=self.source_kind,
                     funding_interval_minutes=480,
-                    next_funding_time=None,
+                    next_funding_time=resolve_next_funding_time(
+                        self._parse_next_funding_time(result),
+                        480,
+                    ),
                 )
                 rows.append(row)
 
@@ -272,17 +284,15 @@ class RequestsFetcher:
         return rows
 
     def _parse_next_funding_time(self, data: dict[str, Any]) -> datetime | None:
-        """Parse next funding time from Binance response."""
-        next_funding_ts = data.get("nextFundingTime")
-        if next_funding_ts:
-            try:
-                return datetime.fromtimestamp(int(next_funding_ts) / 1000, tz=timezone.utc)
-            except (ValueError, TypeError):
-                pass
+        """Parse next funding time from exchange REST response."""
+        for key in ("nextFundingTime", "nextFundTime", "fundingTime"):
+            parsed = parse_timestamp(data.get(key))
+            if parsed is not None:
+                return parsed
         return None
 
     def _fetch_bitget(self, symbols: list[str]) -> list[NormalizedFundingData]:
-        """Fetch funding rates from BitGet API."""
+        """Fetch funding rates from Bitget USDT-FUTURES (API v2 mix)."""
         base_url = "https://api.bitget.com"
         rows: list[NormalizedFundingData] = []
         import logging
@@ -290,48 +300,56 @@ class RequestsFetcher:
 
         for symbol in symbols:
             try:
-                # Extract base symbol: BTC/USDT -> BTC
                 base = symbol.split("/")[0]
-                
-                # BitGet requires symbol without slash: BTCUSDT
-                bitget_symbol = base + "USDT"
+                market_symbol = self.normalize_symbol(base, "bitget") + "USDT"
 
                 response = self._session.get(
-                    f"{base_url}/api/v5/swap/market/tickers",
-                    params={"instId": bitget_symbol},
-                    timeout=10
+                    f"{base_url}/api/v2/mix/market/ticker",
+                    params={
+                        "symbol": market_symbol,
+                        "productType": "USDT-FUTURES",
+                    },
+                    timeout=10,
                 )
-                
+
                 if response.status_code != 200:
-                    raise DataSourceError(f"BitGet API error for {symbol}: {response.status_code} - {response.text}")
-
-                data = response.json()
-
-                if data.get("code") != "0" or not data.get("data"):
-                    logger.warning(f"BitGet no data for {symbol}: code={data.get('code')}, msg={data.get('msg')}")
+                    logger.warning(
+                        f"Bitget API error for {symbol}: {response.status_code}"
+                    )
                     continue
 
-                result = data["data"][0]
+                data = response.json()
+                code = str(data.get("code", ""))
+                payload = data.get("data")
+                if code not in BITGET_API_SUCCESS_CODES or not payload:
+                    logger.debug(
+                        f"Bitget no data for {symbol}: code={code}, msg={data.get('msg')}"
+                    )
+                    continue
+
+                result = payload[0] if isinstance(payload, list) else payload
+                mark_raw = result.get("markPrice") or result.get("markPx") or result.get("lastPr")
+                if mark_raw is None:
+                    logger.debug(f"Bitget missing mark price for {symbol}")
+                    continue
 
                 row = NormalizedFundingData(
                     exchange_id="bitget",
                     symbol=symbol,
                     funding_rate=float(result.get("fundingRate", 0)),
-                    mark_price=float(result.get("markPx", 0)),
+                    mark_price=float(mark_raw),
                     source=self.source_kind,
-                    funding_interval_minutes=480,  # 8 hours for BitGet
-                    next_funding_time=None,
+                    funding_interval_minutes=480,
+                    next_funding_time=resolve_next_funding_time(
+                        self._parse_next_funding_time(result),
+                        480,
+                    ),
                 )
                 rows.append(row)
 
-            except DataSourceError:
-                # Re-raise DataSourceError to trigger status update
-                raise
             except Exception as e:
-                raise DataSourceError(f"Failed to fetch {symbol} from BitGet: {e}")
-
-        if not rows:
-            raise DataSourceError(f"BitGet returned no data for {symbols}")
+                logger.warning(f"Failed to fetch {symbol} from Bitget: {e}")
+                continue
 
         return rows
 

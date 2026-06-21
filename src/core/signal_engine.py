@@ -10,6 +10,7 @@ import pandas as pd
 from pydantic import BaseModel, Field
 
 from src.core.pnl_calculator import calculate_pnl
+from src.data.funding_time import resolve_next_funding_time
 from src.data.models import ArbitrageSignal
 from src.data.pipeline import calculate_metrics
 
@@ -23,7 +24,7 @@ class SignalEngineConfig(BaseModel):
 
 
 class SignalEngine:
-    """Build top-N funding arbitrage signals from a metrics DataFrame."""
+    """Build funding arbitrage signals from a metrics DataFrame."""
 
     def __init__(self, config: SignalEngineConfig | None = None) -> None:
         self.config = config or SignalEngineConfig()
@@ -34,7 +35,7 @@ class SignalEngine:
         active_exchange_ids: Sequence[str] | None = None,
         source_status: dict[str, str] | None = None,
     ) -> list[ArbitrageSignal]:
-        """Compare all active exchange pairs per symbol and return top signals.
+        """Compare exchange pairs and return up to ``top_n`` best signals (one per symbol).
 
         Args:
             metrics_df: DataFrame with symbol, exchange_id, funding_rate, mark_price,
@@ -45,6 +46,36 @@ class SignalEngine:
         Returns:
             Up to ``top_n`` ArbitrageSignal sorted by net_profit descending.
         """
+        all_signals = self.generate_all_symbol_signals(
+            metrics_df,
+            active_exchange_ids=active_exchange_ids,
+            source_status=source_status,
+        )
+        return all_signals[: self.config.top_n]
+
+    def generate_all_symbol_signals(
+        self,
+        metrics_df: pd.DataFrame,
+        active_exchange_ids: Sequence[str] | None = None,
+        source_status: dict[str, str] | None = None,
+    ) -> list[ArbitrageSignal]:
+        """Return the best profitable signal for every symbol (no global top_n cap).
+
+        Only symbols present on at least two enabled exchanges can produce a signal.
+        """
+        candidates = self._collect_pair_candidates(
+            metrics_df,
+            active_exchange_ids=active_exchange_ids,
+            source_status=source_status,
+        )
+        return self._best_signal_per_symbol(candidates)
+
+    def _collect_pair_candidates(
+        self,
+        metrics_df: pd.DataFrame,
+        active_exchange_ids: Sequence[str] | None = None,
+        source_status: dict[str, str] | None = None,
+    ) -> list[ArbitrageSignal]:
         if metrics_df.empty:
             return []
 
@@ -59,30 +90,32 @@ class SignalEngine:
         candidates: list[ArbitrageSignal] = []
         status = source_status or {}
 
-        for symbol, group in df.groupby("symbol"):
+        for _symbol, group in df.groupby("symbol"):
             rows = group.to_dict(orient="records")
+            if len(rows) < 2:
+                continue
             for leg_a, leg_b in itertools.combinations(rows, 2):
                 signal = self.compare_pair_from_rows(leg_a, leg_b, status)
                 if signal is not None:
                     candidates.append(signal)
 
-        filtered = [
+        return [
             s
             for s in candidates
-            if (s.liquidity_score >= self.config.liquidity_threshold or s.liquidity_score == 0.0) and s.net_profit > 0
+            if (
+                s.liquidity_score >= self.config.liquidity_threshold
+                or s.liquidity_score == 0.0
+            )
         ]
-        filtered.sort(key=lambda s: s.net_profit, reverse=True)
 
-        seen_symbols: set[str] = set()
-        top: list[ArbitrageSignal] = []
-        for signal in filtered:
-            if signal.symbol in seen_symbols:
-                continue
-            seen_symbols.add(signal.symbol)
-            top.append(signal)
-            if len(top) >= self.config.top_n:
-                break
-        return top
+    @staticmethod
+    def _best_signal_per_symbol(candidates: list[ArbitrageSignal]) -> list[ArbitrageSignal]:
+        best_by_symbol: dict[str, ArbitrageSignal] = {}
+        for signal in candidates:
+            existing = best_by_symbol.get(signal.symbol)
+            if existing is None or signal.net_profit > existing.net_profit:
+                best_by_symbol[signal.symbol] = signal
+        return sorted(best_by_symbol.values(), key=lambda s: s.net_profit, reverse=True)
 
     def compare_pair_from_rows(
         self,
@@ -142,10 +175,30 @@ class SignalEngine:
             pnl["leg_short_exchange"]: status.get(pnl["leg_short_exchange"], "unknown"),
         }
 
-        # Get funding timing info
-        funding_interval = int(meta_a.get("funding_interval_minutes", 480))
-        next_funding_long = meta_a.get("next_funding_time")
-        next_funding_short = meta_b.get("next_funding_time")
+        meta_by_exchange = {
+            str(meta_a.get("exchange_id", "")): meta_a,
+            str(meta_b.get("exchange_id", "")): meta_b,
+        }
+        long_meta = meta_by_exchange.get(pnl["leg_long_exchange"], meta_a)
+        short_meta = meta_by_exchange.get(pnl["leg_short_exchange"], meta_b)
+        funding_interval_raw = long_meta.get("funding_interval_minutes", 480)
+        funding_interval = (
+            480 if pd.isna(funding_interval_raw) else int(funding_interval_raw)
+        )
+        short_interval_raw = short_meta.get("funding_interval_minutes", funding_interval)
+        short_interval = (
+            funding_interval
+            if pd.isna(short_interval_raw)
+            else int(short_interval_raw)
+        )
+        next_funding_long = resolve_next_funding_time(
+            self._none_if_missing(long_meta.get("next_funding_time")),
+            funding_interval,
+        )
+        next_funding_short = resolve_next_funding_time(
+            self._none_if_missing(short_meta.get("next_funding_time")),
+            short_interval,
+        )
 
         return ArbitrageSignal(
             symbol=symbol,
@@ -173,3 +226,7 @@ class SignalEngine:
             "mark_price": float(row["mark_price"]),
             "commission": float(row.get("commission", 0.0)),
         }
+
+    @staticmethod
+    def _none_if_missing(value: Any) -> Any:
+        return None if pd.isna(value) else value

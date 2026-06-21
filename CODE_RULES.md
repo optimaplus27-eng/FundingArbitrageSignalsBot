@@ -57,11 +57,31 @@
 | BitGet | `api_key`, `api_secret`, `api_passphrase` | **Обязателен пароль** |
 | Остальные | `api_key`, `api_secret` | Public/Private режим |
 
+## 🔌 ПОДКЛЮЧЕНИЕ НОВОЙ БИРЖИ
+
+**Единый реестр:** `src/data/exchange_registry.py` — все подключённые биржи (`SUPPORTED_EXCHANGES`), WS-список и биржи с passphrase (`PASSPHRASE_EXCHANGES`).
+
+**Таймауты:** `src/data/connection_utils.py` → `fetch_timeout_seconds(ex)` — всегда из `ex.ws_timeout`. **Не** добавлять `if exchange == "bitget"` в UI.
+
+При добавлении биржи в проект **обязательно**:
+
+0. **Реестр** (`exchange_registry.py`): добавить id в `SUPPORTED_EXCHANGES` (и при необходимости в `PASSPHRASE_EXCHANGES`).
+1. **REST** (`src/data/requests_fetcher.py`): `_fetch_[id]()`, парсинг `nextFundingTime`, fallback через `resolve_next_funding_time()`.
+2. **WebSocket** (`src/data/ws_fetcher.py`): `_fetch_[id]()`, регистрация в `handlers`, сборка строки через `_build_ws_row()` — **всегда** с `next_funding_time`.
+3. **UI** (`src/ui/app.py`): dropdown «Add Exchange» — `sorted(SUPPORTED_EXCHANGES)`; health/test/reconnect — `fetch_timeout_seconds(ex)`.
+4. **Тесты** (`tests/unit/test_exchange_parity.py` + per-exchange):
+   - REST unit-тест (respx), WS unit-тест с `next_funding_time is not None`
+   - health-check для новой биржи в `test_health_check.py`
+   - parity: REST/WS handler для каждого id из реестра
+5. **Скрипт:** `scripts/test_api_fetch.py` — тест для каждой биржи (желательно из config).
+6. **Документация**: обновить `RULES.md`, `docs/ADD_NEW_EXCHANGE_PROMPT.md`.
+
+Текущие биржи: см. `SUPPORTED_EXCHANGES` в `exchange_registry.py` (сейчас: `binance`, `bybit`, `okx`, `bitget`).
+
 ## 🚀 MVP ПРАВИЛА (FASE 0-4)
 
 ### ФАЗА 0: Исправление критических проблем
-- Все 68 тестов должны проходить (`pytest tests/ -q` → 68/68 passed)
-- Убрать неподдерживаемые биржи из config (оставить только Binance, Bybit, OKX)
+- Все тесты должны проходить 
 - Исправить UI Connections (select элементы заполняются корректно)
 
 ### ФАЗА 1: Реальные данные (Binance Only)
@@ -69,8 +89,8 @@
 - DefaultRESTFetcher работает с реальными данными Binance
 - `python main.py --run-once` → реальные сигналы (не демо)
 
-### ФАЗА 2: Multi-Exchange (Binance + Bybit + OKX)
-- API ключи всех 3 бирж в config
+### ФАЗА 2: Multi-Exchange 
+- API ключи всех бирж в config
 - Параллельный fetch 3 бирж
 - Arbitrage сигналы между всеми парами
 
@@ -80,7 +100,7 @@
 - CSV экспорт в data/signals/
 
 ### ФАЗА 4: Финальная валидация
-- Полный тестовый прогон (68/68 passed)
+- Полный тестовый прогон 
 - UI все вкладки работают
 - End-to-end цикл с реальными данными
 - Обновлённая документация

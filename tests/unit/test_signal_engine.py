@@ -20,14 +20,13 @@ def _metrics_df() -> pd.DataFrame:
     )
 
 
-def test_generate_signals_returns_profitable_top() -> None:
+def test_generate_signals_returns_top_by_profit() -> None:
     engine = SignalEngine(
         SignalEngineConfig(trade_amount_per_leg=10000.0, liquidity_threshold=0.1, top_n=2)
     )
     signals = engine.generate_signals(_metrics_df(), active_exchange_ids=["binance", "bybit"])
     assert len(signals) <= 2
-    assert all(s.net_profit > 0 for s in signals)
-    assert all(s.liquidity_score > 0.1 for s in signals)
+    assert all(s.liquidity_score >= 0.1 for s in signals)
     profits = [s.net_profit for s in signals]
     assert profits == sorted(profits, reverse=True)
 
